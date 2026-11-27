@@ -1,0 +1,196 @@
+package vault
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/tink-crypto/tink-go/v2/streamingaead/subtle"
+	"securechat/internal/storage"
+)
+
+// All operations on a vault run under the owning service's session lock.
+type Vault struct {
+	Dir    string
+	DB     *storage.DB
+	master []byte
+}
+
+func RandomID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = (b[6] & 15) | 64
+	b[8] = (b[8] & 63) | 128
+	s := hex.EncodeToString(b[:])
+	return s[:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:]
+}
+
+func Create(path, password string, initialize func(*Vault) error) (*Vault, error) {
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("vault already exists or is inaccessible")
+	}
+	parent := filepath.Dir(path)
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return nil, err
+	}
+	stage, err := os.MkdirTemp(parent, ".initializing-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(stage)
+	master := make([]byte, 32)
+	rand.Read(master)
+	defer clear(master)
+	header, err := Wrap(vaultMagic, password, master)
+	if err != nil {
+		return nil, err
+	}
+	if err = Atomic(filepath.Join(stage, "bootstrap"), func(w io.Writer) error { _, err := w.Write(header); return err }); err != nil {
+		return nil, err
+	}
+	if err = os.Mkdir(filepath.Join(stage, "files"), 0700); err != nil {
+		return nil, err
+	}
+	v, err := openMaster(stage, master, true)
+	if err != nil {
+		return nil, err
+	}
+	defer v.Close()
+	if err = initialize(v); err != nil {
+		return nil, err
+	}
+	v.Close()
+	if err = syncDir(stage); err != nil {
+		return nil, err
+	}
+	if err = os.Rename(stage, path); err != nil {
+		return nil, err
+	}
+	if err = syncDir(parent); err != nil {
+		return nil, err
+	}
+	return openMaster(path, master, false)
+}
+func Open(path, password string) (*Vault, error) {
+	header, err := readHeader(path)
+	if err != nil {
+		return nil, err
+	}
+	master, err := Unwrap(vaultMagic, password, header)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(master)
+	return openMaster(path, master, false)
+}
+func openMaster(path string, master []byte, create bool) (*Vault, error) {
+	key := derived(master, "database")
+	defer clear(key)
+	db, err := storage.Open(filepath.Join(path, "history"), key, create)
+	if err != nil {
+		return nil, err
+	}
+	return &Vault{path, db, append([]byte(nil), master...)}, nil
+}
+func (v *Vault) Close() {
+	if v.DB != nil {
+		v.DB.Close()
+		v.DB = nil
+	}
+	clear(v.master)
+	v.master = nil
+}
+func (v *Vault) ChangePassword(old, next string) error {
+	if err := v.CheckPassword(old); err != nil {
+		return err
+	}
+	header, err := Wrap(vaultMagic, next, v.master)
+	if err != nil {
+		return err
+	}
+	return Atomic(filepath.Join(v.Dir, "bootstrap"), func(w io.Writer) error { _, err := w.Write(header); return err })
+}
+func (v *Vault) PrivateKeys(data []byte, encrypt bool) ([]byte, error) {
+	if len(v.master) != 32 {
+		return nil, ErrUnlock
+	}
+	key := derived(v.master, "private-keys")
+	defer clear(key)
+	a, err := gcm(key)
+	if err != nil {
+		return nil, err
+	}
+	if encrypt {
+		return a.Seal(nil, nil, data, nil), nil
+	}
+	return a.Open(nil, nil, data, nil)
+}
+
+func Stream(key []byte) (*subtle.AESGCMHKDF, error) {
+	return subtle.NewAESGCMHKDF(key, "SHA256", 32, 1<<20, 0)
+}
+func (v *Vault) blobCipher() (*subtle.AESGCMHKDF, error) {
+	if len(v.master) != 32 {
+		return nil, ErrUnlock
+	}
+	key := derived(v.master, "attachments")
+	return Stream(key)
+}
+
+const MaxAttachment = 1 << 30
+
+func (v *Vault) PutBlob(src io.Reader) (string, int64, error) {
+	id := RandomID()
+	a, err := v.blobCipher()
+	if err != nil {
+		return "", 0, err
+	}
+	var n int64
+	err = Atomic(filepath.Join(v.Dir, "files", id), func(w io.Writer) error {
+		ew, err := a.NewEncryptingWriter(w, []byte(id))
+		if err != nil {
+			return err
+		}
+		n, err = io.Copy(ew, io.LimitReader(src, MaxAttachment+(8<<20)+1))
+		if err != nil {
+			return err
+		}
+		if n > MaxAttachment+(8<<20) {
+			return errors.New("file exceeds size limit")
+		}
+		return ew.Close()
+	})
+	return id, n, err
+}
+func (v *Vault) ReadBlob(id string, w io.Writer) error {
+	if !ValidID(id) {
+		return errors.New("invalid attachment identifier")
+	}
+	a, err := v.blobCipher()
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(filepath.Join(v.Dir, "files", id))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	r, err := a.NewDecryptingReader(f, []byte(id))
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(w, r)
+	return err
+}
+func ValidID(s string) bool {
+	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' || s[14] != '4' || !strings.ContainsRune("89ab", rune(s[19])) {
+		return false
+	}
+	p := strings.ReplaceAll(s, "-", "")
+	_, err := hex.DecodeString(p)
+	return err == nil && len(p) == 32 && p == strings.ToLower(p)
+}
