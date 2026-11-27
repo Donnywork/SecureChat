@@ -3,9 +3,12 @@ package chat
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"securechat/internal/vault"
@@ -26,6 +29,22 @@ func TestBackupRestore(t *testing.T) {
 	must(t, b.Accept(third.Bundle))
 	for _, attachments := range []bool{true, false} {
 		s := Selection{Conversations: []string{a.Self.ID}, Attachments: attachments, All: attachments, Contacts: attachments, Drafts: attachments, Settings: attachments}
+		snapshot, _, err := b.snapshot(s, true)
+		must(t, err)
+		manifest, err := json.Marshal(snapshot)
+		must(t, err)
+		wantBytes := int64(len(manifest) + 1024)
+		clear(manifest)
+		for _, id := range snapshot.Files {
+			info, err := os.Stat(filepath.Join(b.Vault.Dir, "files", id))
+			must(t, err)
+			wantBytes += info.Size()
+		}
+		estimate, err := b.Estimate(s)
+		must(t, err)
+		if estimate.Bytes != wantBytes {
+			t.Fatalf("estimate %d bytes, want %d", estimate.Bytes, wantBytes)
+		}
 		var backup bytes.Buffer
 		must(t, b.Backup(context.Background(), "test password", s, &backup, nil))
 		p := filepath.Join(t.TempDir(), "restored")
@@ -87,6 +106,60 @@ func TestBackupRestore(t *testing.T) {
 	}
 }
 
+func TestBackupSelectionResourceLimit(t *testing.T) {
+	owner, small, large := person(t, "Owner"), person(t, "Small conversation"), person(t, "Large conversation")
+	must(t, owner.Accept(small.Bundle))
+	must(t, owner.Accept(large.Bundle))
+	_ = send(t, owner, small, "keep this message")
+	db := owner.Vault.DB
+	message := Message{Sender: owner.Self.ID, SignFP: owner.Self.SignFP, State: "Encrypted", Text: strings.Repeat("x", 1<<20)}
+	// 48 MiB of text alone consumes 64 MiB after the backup encodes its rows as base64.
+	must(t, db.Transaction(func() error {
+		for i := range 48 {
+			message.ID = vault.RandomID()
+			message.Created = fmt.Sprintf("2026-01-01T00:00:%02d.000000000Z", i)
+			if err := owner.insert(large.Self.ID, message, [32]byte{}, "", 0); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	// Accessing the final body raises a SQLite error. A small selection must skip
+	// it in SQL, and an oversized selection must stop stepping before it reaches it.
+	message.ID, message.Created, message.Text = vault.RandomID(), "2026-01-02T00:00:00.000000000Z", "sentinel"
+	must(t, owner.insert(large.Self.ID, message, [32]byte{}, "", 0))
+	must(t, db.Exec("ALTER TABLE messages RENAME TO stored_messages"))
+	must(t, db.Exec(`CREATE VIEW messages AS SELECT sender,id,contact,created,digest,
+		CASE WHEN created='2026-01-02T00:00:00.000000000Z' THEN json_extract('invalid','$') ELSE body END AS body,
+		envelope,fresh FROM stored_messages`))
+	t.Run("small selection", func(t *testing.T) {
+		s := Selection{Conversations: []string{small.Self.ID}, Attachments: true}
+		estimate, err := owner.Estimate(s)
+		must(t, err)
+		if estimate.Messages != 1 || estimate.Contacts != 1 || estimate.Bytes >= 1<<20 {
+			t.Fatal(estimate)
+		}
+		var out bytes.Buffer
+		must(t, owner.Backup(context.Background(), "test password", s, &out, nil))
+		restored, err := Restore(context.Background(), filepath.Join(t.TempDir(), "vault"), "test password", &out, nil)
+		must(t, err)
+		if restored.Messages != 1 || restored.Contacts != 1 {
+			t.Fatal(restored)
+		}
+		t.Logf("estimated %d bytes and restored one selected message", estimate.Bytes)
+	})
+	t.Run("oversized selection", func(t *testing.T) {
+		s := Selection{Conversations: []string{large.Self.ID}}
+		if _, err := owner.Estimate(s); !errors.Is(err, errManifestLimit) {
+			t.Fatalf("estimate error = %v, want %v", err, errManifestLimit)
+		}
+		var out bytes.Buffer
+		if err := owner.Backup(context.Background(), "test password", s, &out, nil); !errors.Is(err, errManifestLimit) || out.Len() != 0 {
+			t.Fatalf("export wrote %d bytes, error = %v", out.Len(), err)
+		}
+	})
+}
+
 func TestRestoreRejectsInconsistentRecords(t *testing.T) {
 	alice, bob := person(t, "Alice"), person(t, "Bob")
 	must(t, bob.Accept(alice.Bundle))
@@ -99,7 +172,7 @@ func TestRestoreRejectsInconsistentRecords(t *testing.T) {
 		"invalid settings":   func(b *backupData) { b.Settings = [][][]byte{{[]byte("minutes"), []byte("-1")}} },
 	} {
 		t.Run(name, func(t *testing.T) {
-			b, _, err := bob.snapshot(selection)
+			b, _, err := bob.snapshot(selection, true)
 			must(t, err)
 			corrupt(&b)
 			if _, err = b.validateRecords(bob.Self); err == nil {

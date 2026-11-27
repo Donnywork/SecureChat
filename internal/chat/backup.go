@@ -5,15 +5,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 
 	pq "securechat/internal/crypto"
+	"securechat/internal/storage"
 	"securechat/internal/vault"
 )
 
@@ -43,124 +47,200 @@ type backupData struct {
 
 const maxManifest = 64 << 20
 
-func (c *Chat) snapshot(s Selection) (backupData, Summary, error) {
+var errManifestLimit = errors.New("selection exceeds 64 MiB metadata limit")
+
+// A backup row is a JSON array of base64 strings. Count without creating a
+// second copy of its contents. Omitted (nil) columns encode as null.
+func encodedRowSize(row [][]byte) int64 {
+	size := int64(2 + max(0, len(row)-1)) // brackets and commas
+	for _, col := range row {
+		if col == nil {
+			size += 4
+		} else {
+			size += 2 + int64(base64.StdEncoding.EncodedLen(len(col)))
+		}
+	}
+	return size
+}
+
+// scanBackupRows binds contact IDs individually, using the timeline and
+// primary-key indexes even for selections exceeding SQLite's parameter limit.
+// Table, key and order are fixed by the caller, never supplied by the user.
+func (c *Chat) scanBackupRows(table, key, order string, all bool, ids map[string]bool, visit func([][]byte) error) error {
+	query := "SELECT * FROM " + table
+	ordered := " ORDER BY " + order
+	read := func(sql string, args ...any) error {
+		err := c.Vault.DB.Scan(sql, maxManifest, visit, args...)
+		if errors.Is(err, storage.ErrRowTooLarge) {
+			return errManifestLimit
+		}
+		return err
+	}
+	if all {
+		return read(query + ordered)
+	}
+	for _, id := range slices.Sorted(maps.Keys(ids)) {
+		if err := read(query+" WHERE "+key+"=?"+ordered, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, error) {
 	b := backupData{Version: 1, Identity: c.Bundle, Keys: c.keys}
 	summary := Summary{Name: c.Self.Name}
+	base, err := json.Marshal(b)
+	if err != nil {
+		return b, summary, err
+	}
+	metadataBytes := int64(len(base))
+	clear(base)
+	if metadataBytes > maxManifest {
+		return b, summary, errManifestLimit
+	}
+	// The empty snapshot encodes each nil list as null. Its first item
+	// replaces null with [item]; later items add a comma and the item.
+	reserveItem := func(size int64, count int) error {
+		if count == 0 {
+			size -= 2
+		} else {
+			size++
+		}
+		if size > maxManifest-metadataBytes {
+			return errManifestLimit
+		}
+		metadataBytes += size
+		return nil
+	}
+	addRow := func(dest *[][][]byte, count *int, row [][]byte) error {
+		if err := reserveItem(encodedRowSize(row), *count); err != nil {
+			return err
+		}
+		if retainRows {
+			*dest = append(*dest, row)
+		}
+		*count++
+		return nil
+	}
 	selected := map[string]bool{}
 	for _, id := range s.Conversations {
 		selected[id] = true
 	}
 	files := map[string]bool{}
 	needed := map[string]bool{}
-	db := c.Vault.DB
-	include := func(f []Attachment) {
+	addFile := func(id string) error {
+		if !vault.ValidID(id) {
+			return errors.New("invalid stored file identifier")
+		}
+		if files[id] {
+			return nil
+		}
+		if err := reserveItem(int64(len(id)+2), len(files)); err != nil {
+			return err
+		}
+		files[id] = true
+		return nil
+	}
+	include := func(f []Attachment) error {
 		for i := range f {
 			if s.Attachments && f[i].Blob != "" {
-				files[f[i].Blob] = true
+				if err := addFile(f[i].Blob); err != nil {
+					return err
+				}
 			} else {
 				f[i].Blob = ""
 			}
 		}
+		return nil
 	}
-	rows, err := db.Query("SELECT * FROM messages ORDER BY contact,created,sender,id")
-	if err != nil {
-		return b, summary, err
-	}
-	for _, r := range rows {
+	err = c.scanBackupRows("messages", "contact", "contact,created,sender,id", s.All, selected, func(r [][]byte) error {
 		contact := string(r[2])
-		if !s.All && !selected[contact] {
-			continue
-		}
 		needed[contact] = true
 		var m Message
-		if err = decode(r[5], &m); err != nil {
-			return b, summary, err
+		if err := decode(r[5], &m); err != nil {
+			return err
 		}
-		include(m.Files)
+		if err := include(m.Files); err != nil {
+			return err
+		}
 		if len(r[6]) > 0 {
 			if s.Attachments || len(m.Files) == 0 {
-				files[string(r[6])] = true
+				if err := addFile(string(r[6])); err != nil {
+					return err
+				}
 			} else {
 				r[6] = nil
 			}
 		}
-		r[5], err = json.Marshal(m)
+		body, err := json.Marshal(m)
 		if err != nil {
-			return b, summary, err
+			return err
 		}
-		b.Messages = append(b.Messages, r)
+		r[5] = body
+		return addRow(&b.Messages, &summary.Messages, r)
+	})
+	if err != nil {
+		return b, summary, err
 	}
 	if s.Drafts {
-		rows, err = db.Query("SELECT * FROM drafts ORDER BY contact")
-		if err != nil {
-			return b, summary, err
-		}
-		for _, r := range rows {
+		err := c.scanBackupRows("drafts", "", "contact", true, nil, func(r [][]byte) error {
 			var d Draft
-			if err = decode(r[1], &d); err != nil {
-				return b, summary, err
+			if err := decode(r[1], &d); err != nil {
+				return err
 			}
-			include(d.Files)
+			if err := include(d.Files); err != nil {
+				return err
+			}
 			if !s.All && !selected[string(r[0])] || (!s.Attachments && len(d.Files) > 0) {
 				d.Prepared = ""
 			}
-			r[1], err = json.Marshal(d)
+			body, err := json.Marshal(d)
 			if err != nil {
-				return b, summary, err
+				return err
 			}
+			r[1] = body
 			needed[string(r[0])] = true
-			b.Drafts = append(b.Drafts, r)
-		}
-	}
-	for _, table := range []struct {
-		query string
-		dest  *[][][]byte
-	}{{"SELECT * FROM contacts ORDER BY id", &b.Contacts}, {"SELECT * FROM history ORDER BY id,sign_fp,kem_fp", &b.History}} {
-		rows, err = db.Query(table.query)
+			return addRow(&b.Drafts, &summary.Drafts, r)
+		})
 		if err != nil {
 			return b, summary, err
 		}
-		for _, r := range rows {
-			if s.Contacts || needed[string(r[0])] {
-				*table.dest = append(*table.dest, r)
-			}
+	}
+	var historyCount, settingsCount int
+	for _, table := range []struct {
+		name, order string
+		dest        *[][][]byte
+		count       *int
+	}{{"contacts", "id", &b.Contacts, &summary.Contacts}, {"history", "id,sign_fp,kem_fp", &b.History, &historyCount}} {
+		err := c.scanBackupRows(table.name, "id", table.order, s.Contacts, needed, func(r [][]byte) error { return addRow(table.dest, table.count, r) })
+		if err != nil {
+			return b, summary, err
 		}
 	}
 	if s.Settings {
-		b.Settings, err = db.Query("SELECT * FROM settings ORDER BY id")
+		err := c.scanBackupRows("settings", "", "id", true, nil, func(r [][]byte) error { return addRow(&b.Settings, &settingsCount, r) })
 		if err != nil {
 			return b, summary, err
 		}
 	}
 	for id := range files {
-		if !vault.ValidID(id) {
-			return b, summary, errors.New("invalid stored file identifier")
-		}
 		stat, err := os.Stat(filepath.Join(c.Vault.Dir, "files", id))
 		if err != nil {
 			return b, summary, err
 		}
 		summary.Bytes += stat.Size()
-		b.Files = append(b.Files, id)
+		if retainRows {
+			b.Files = append(b.Files, id)
+		}
 	}
 	sort.Strings(b.Files)
-	raw, err := json.Marshal(b)
-	if err != nil {
-		return b, summary, err
-	}
-	defer clear(raw)
-	if len(raw) > maxManifest {
-		return b, summary, errors.New("selection exceeds 64 MiB metadata limit")
-	}
-	summary.Bytes += int64(len(raw)) + 1024
-	summary.Contacts = len(b.Contacts)
-	summary.Messages = len(b.Messages)
-	summary.Drafts = len(b.Drafts)
-	summary.Files = len(b.Files)
+	summary.Bytes += metadataBytes + 1024
+	summary.Files = len(files)
 	return b, summary, nil
 }
 func (c *Chat) Estimate(s Selection) (Summary, error) {
-	_, summary, err := c.snapshot(s)
+	_, summary, err := c.snapshot(s, false)
 	return summary, err
 }
 
@@ -191,7 +271,7 @@ func (c *Chat) Backup(ctx context.Context, password string, s Selection, out io.
 		return err
 	}
 	return c.Vault.DB.Transaction(func() error {
-		b, _, err := c.snapshot(s)
+		b, _, err := c.snapshot(s, true)
 		if err != nil {
 			return err
 		}
