@@ -268,12 +268,14 @@ func Restore(ctx context.Context, path, password string, in io.Reader, progress 
 	if err != nil {
 		return summary, err
 	}
-	r = io.TeeReader(r, &progressWriter{ctx: ctx, dst: io.Discard, progress: progress})
+	stream := &progressWriter{ctx: ctx, dst: io.Discard, progress: progress}
+	r = io.TeeReader(r, stream)
 	t := tar.NewReader(r)
 	h, err := t.Next()
-	if err != nil || h.Name != "backup.json" || h.Typeflag != tar.TypeReg || h.Size < 1 || h.Size > maxManifest {
+	if err != nil || stream.n != 512 || h.Format != tar.FormatUSTAR || h.Name != "backup.json" || h.Typeflag != tar.TypeReg || h.Size < 1 || h.Size > maxManifest {
 		return summary, errors.New("invalid encrypted backup manifest")
 	}
+	offset := entrySpan(h.Size)
 	raw, err := io.ReadAll(t)
 	if err != nil {
 		return summary, err
@@ -298,25 +300,27 @@ func Restore(ctx context.Context, path, password string, in io.Reader, progress 
 	if !pq.KeyMatches(i.Sign, b.Keys.SignKey) || !pq.KeyMatches(i.KEM, b.Keys.KEMKey) {
 		return summary, errors.New("backup private keys do not match identity")
 	}
+	sizes, err := b.validateRecords(self)
+	if err != nil {
+		return summary, err
+	}
 	v, err := vault.Create(path, password, func(v *vault.Vault) error {
 		if err := InitWithKeys(v, b.Identity, b.Keys); err != nil {
 			return err
 		}
-		for n, id := range b.Files {
-			if !vault.ValidID(id) || (n > 0 && id <= b.Files[n-1]) {
-				return errors.New("invalid backup file list")
-			}
+		for _, id := range b.Files {
 			h, err := t.Next()
-			if err != nil || h.Name != id || h.Typeflag != tar.TypeReg || h.Size < 0 || h.Size > vault.MaxAttachment+(8<<20) {
+			if err != nil || stream.n != offset+512 || h.Format != tar.FormatUSTAR || h.Name != id || h.Typeflag != tar.TypeReg || h.Size < 0 || h.Size > vault.MaxAttachment+(8<<20) || sizes[id] >= 0 && sizes[id] != h.Size {
 				return errors.New("missing or invalid backup attachment")
 			}
+			offset += entrySpan(h.Size)
 			size, err := v.RestoreBlob(id, t)
 			if err != nil || size != h.Size {
 				return errors.New("incomplete backup attachment")
 			}
 			summary.Bytes += size
 		}
-		if _, err = t.Next(); err != io.EOF {
+		if _, err = t.Next(); err != io.EOF || stream.n != offset+1024 {
 			return errors.New("unexpected backup entry")
 		}
 		var tail [1]byte

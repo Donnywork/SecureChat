@@ -18,6 +18,11 @@ type FileInfo struct {
 	Name string `json:"name"`
 	Size int64  `json:"size"`
 }
+
+func (f FileInfo) valid(remaining int64) bool {
+	return safeName(f.Name, 255) && f.Name != "." && f.Name != ".." && !strings.ContainsAny(f.Name, `/\`) && f.Size >= 0 && f.Size <= remaining
+}
+
 type manifest struct {
 	Version     int        `json:"version"`
 	ID          string     `json:"message_id"`
@@ -40,7 +45,7 @@ func (m manifest) validate() error {
 	}
 	var sum int64
 	for _, f := range m.Attachments {
-		if !safeName(f.Name, 255) || f.Name == "." || f.Name == ".." || strings.ContainsAny(f.Name, `/\`) || f.Size < 0 || f.Size > vault.MaxAttachment-sum {
+		if !f.valid(vault.MaxAttachment - sum) {
 			return errors.New("invalid attachment name or size")
 		}
 		sum += f.Size
@@ -84,16 +89,24 @@ func pack(m manifest, copyFile func(int, io.Writer) error) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// A regular USTAR entry has one 512-byte header and block-padded contents.
+func entrySpan(size int64) int64 { return 512 + (size+511)/512*512 }
+
 func unpack(raw []byte) (manifest, [][]byte, error) {
 	var m manifest
 	invalid := errors.New("invalid message archive")
 	r := bytes.NewReader(raw)
 	t := tar.NewReader(r)
+	var offset int64
 	next := func(name string) (int64, error) {
 		h, err := t.Next()
 		if err != nil || h.Format != tar.FormatUSTAR || h.Typeflag != tar.TypeReg || h.Name != name || h.Size < 0 {
 			return 0, invalid
 		}
+		if int64(len(raw)-r.Len()) != offset+512 || h.Size > int64(r.Len()) {
+			return 0, invalid
+		}
+		offset += entrySpan(h.Size)
 		return h.Size, nil
 	}
 	n, err := next("message.json")
@@ -119,7 +132,7 @@ func unpack(raw []byte) (manifest, [][]byte, error) {
 		offset := len(raw) - r.Len()
 		files = append(files, raw[offset:offset+int(n)])
 	}
-	if _, err = t.Next(); err != io.EOF || r.Len() != 0 || len(raw) < 1024 || !bytes.Equal(raw[len(raw)-1024:], make([]byte, 1024)) {
+	if _, err = t.Next(); err != io.EOF || r.Len() != 0 || int64(len(raw)) != offset+1024 {
 		return m, nil, invalid
 	}
 	return m, files, nil

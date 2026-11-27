@@ -49,7 +49,7 @@ func TestBackupRestore(t *testing.T) {
 		if ms[0].Text != "first" || ms[1].Text != "reply" {
 			t.Fatal("incorrect restored order")
 		}
-		if attachments {
+		{
 			var f bytes.Buffer
 			must(t, v.ReadBlob(ms[0].Files[0].Blob, &f))
 			if !bytes.Equal(f.Bytes(), []byte{0, 255}) {
@@ -57,5 +57,27 @@ func TestBackupRestore(t *testing.T) {
 			}
 		}
 		restored.Close()
+	}
+}
+
+func TestRestoreRejectsInconsistentRecords(t *testing.T) {
+	alice, bob := person(t, "Alice"), person(t, "Bob")
+	must(t, bob.Accept(alice.Bundle))
+	_ = send(t, bob, alice, "test")
+	selection := Selection{All: true, Contacts: true, Attachments: true}
+	for name, corrupt := range map[string]func(*backupData){
+		"wrong contact pin":  func(b *backupData) { b.Contacts[0][2] = []byte(bob.Self.SignFP) },
+		"wrong conversation": func(b *backupData) { b.Messages[0][2] = []byte(bob.Self.ID) },
+		"missing attachment": func(b *backupData) { b.Files = b.Files[1:] },
+		"invalid settings":   func(b *backupData) { b.Settings = [][][]byte{{[]byte("minutes"), []byte("-1")}} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, _, err := bob.snapshot(selection)
+			must(t, err)
+			corrupt(&b)
+			if _, err = b.validateRecords(bob.Self); err == nil {
+				t.Fatal("accepted inconsistent records")
+			}
+		})
 	}
 }

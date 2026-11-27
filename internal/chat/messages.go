@@ -73,7 +73,7 @@ func (c *Chat) Attach(id, name string, src io.Reader, size int64) error {
 	if err != nil {
 		return err
 	}
-	if !safeName(name, 255) || len(d.Files) >= 64 || size < 0 || size > vault.MaxAttachment {
+	if !(FileInfo{name, size}).valid(vault.MaxAttachment) || len(d.Files) >= 64 {
 		return errors.New("attachment exceeds name, count or size limits")
 	}
 	total := size
