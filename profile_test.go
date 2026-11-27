@@ -1,10 +1,34 @@
 package main
 
 import (
+	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestProfileLaunchArgs(t *testing.T) {
+	for _, tc := range []struct {
+		args    []string
+		name    string
+		forward []string
+		invalid bool
+	}{
+		{},
+		{args: []string{"--profile", ""}, invalid: true},
+		{args: []string{"--profile="}, invalid: true},
+		{args: []string{"--profile"}, invalid: true},
+		{args: []string{"--profiel=alice"}, invalid: true},
+		{args: []string{"-profile=alice", "--profile=bob"}, invalid: true},
+		{args: []string{"-loglevel", "debug", "--profile", "alice", "-assetdir=frontend/dist"}, name: "alice", forward: []string{"-loglevel=debug", "-assetdir=frontend/dist"}},
+	} {
+		name, forward, err := launchArgs(tc.args, []string{"assetdir", "loglevel"}, io.Discard)
+		if (err != nil) != tc.invalid || name != tc.name || !slices.Equal(forward, tc.forward) {
+			t.Errorf("%q: got %q, %q, %v", tc.args, name, forward, err)
+		}
+	}
+}
 
 func TestLocalProfiles(t *testing.T) {
 	root := t.TempDir()

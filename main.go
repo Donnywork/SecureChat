@@ -29,12 +29,15 @@ var embedded embed.FS
 var smokeSetup func(*Desktop, *options.App) func()
 
 func main() {
-	name := flag.String("profile", "", "open a named local profile, e.g. --profile alice")
-	flag.Parse()
-	if flag.NArg() != 0 {
-		flag.Usage()
+	name, forward, err := launchArgs(os.Args[1:], wailsDevFlags, os.Stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	os.Args = append(os.Args[:1], forward...)
 	root, err := os.UserConfigDir()
 	if err != nil {
 		panic("user profile unavailable")
@@ -44,7 +47,7 @@ func main() {
 		panic(err)
 	}
 	dataRoot := filepath.Join(root, "SecureChat")
-	p, err := resolveProfile(dataRoot, *name)
+	p, err := resolveProfile(dataRoot, name)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
@@ -60,7 +63,7 @@ func main() {
 		DragAndDrop:        &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: runtime.GOOS != "windows"},
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: p.lockID}, Mac: &mac.Options{ContentProtection: true},
 	}
-	if *name != "" {
+	if name != "" {
 		app.Windows = &windows.Options{WebviewUserDataPath: filepath.Join(p.dir, "webview")}
 	}
 	if smokeSetup != nil {
