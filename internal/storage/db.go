@@ -82,18 +82,38 @@ func (d *DB) Close() {
 // Query copies each column's SQLite byte representation before stepping. User
 // data is bound separately. Callers supply static, single-statement SQL.
 func (d *DB) Query(sql string, args ...any) ([][][]byte, error) {
+	var rows [][][]byte
+	err := d.Scan(sql, 0, func(row [][]byte) error {
+		rows = append(rows, row)
+		return nil
+	}, args...)
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+var ErrRowTooLarge = errors.New("database row exceeds scan limit")
+
+// Scan visits one owned row per step and stops as soon as visit returns an
+// error. A positive limit bounds SQLite values and rows before copying to Go.
+func (d *DB) Scan(sql string, limit int, visit func([][]byte) error, args ...any) error {
 	if d.handle == nil {
-		return nil, errors.New("database closed")
+		return errors.New("database closed")
+	}
+	if limit > 0 {
+		previous := C.sqlite3_limit(d.handle, C.SQLITE_LIMIT_LENGTH, C.int(limit))
+		defer C.sqlite3_limit(d.handle, C.SQLITE_LIMIT_LENGTH, previous)
 	}
 	q := C.CString(sql)
 	defer C.free(unsafe.Pointer(q))
 	var st *C.sqlite3_stmt
 	if rc := C.sqlite3_prepare_v2(d.handle, q, -1, &st, nil); rc != C.SQLITE_OK {
-		return nil, failure(rc)
+		return failure(rc)
 	}
 	defer C.sqlite3_finalize(st)
 	if int(C.sqlite3_bind_parameter_count(st)) != len(args) {
-		return nil, errors.New("invalid parameter count")
+		return errors.New("invalid parameter count")
 	}
 	for i, arg := range args {
 		pos := C.int(i + 1)
@@ -110,17 +130,18 @@ func (d *DB) Query(sql string, args ...any) ([][][]byte, error) {
 		case nil:
 			rc = C.sqlite3_bind_null(st, pos)
 		default:
-			return nil, errors.New("invalid parameter type")
+			return errors.New("invalid parameter type")
 		}
 		if rc != C.SQLITE_OK {
-			return nil, failure(rc)
+			return failure(rc)
 		}
 	}
-	var rows [][][]byte
 	for {
 		switch rc := C.sqlite3_step(st); rc {
 		case C.SQLITE_DONE:
-			return rows, nil
+			return nil
+		case C.SQLITE_TOOBIG:
+			return ErrRowTooLarge
 		case C.SQLITE_ROW:
 			row := make([][]byte, int(C.sqlite3_column_count(st)))
 			for i := range row {
@@ -128,9 +149,11 @@ func (d *DB) Query(sql string, args ...any) ([][][]byte, error) {
 				n := C.sqlite3_column_bytes(st, C.int(i))
 				row[i] = C.GoBytes(p, n)
 			}
-			rows = append(rows, row)
+			if err := visit(row); err != nil {
+				return err
+			}
 		default:
-			return nil, failure(rc)
+			return failure(rc)
 		}
 	}
 }
