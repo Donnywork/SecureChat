@@ -53,9 +53,9 @@ Linux stores the `SecureChat` directory under `$XDG_CONFIG_HOME`, or `~/.config`
 ## Exchange and verify identities
 
 1. Create an exchange folder in Documents, outside the vault directories. Inside it, create `from-alice` and `from-bob` so files with the same suggested name stay separate.
-2. In Alice's window open **My identity → Export identity** and save the `.pqidentity` file in `from-alice`. Repeat in Bob's window, saving in `from-bob`. Only public identity data goes in these files.
+2. In Alice's window choose **My identity → Export identity**. The app writes a `.pqidentity` file to `Secure Chat Exports` in your home directory and displays its full path. Repeat in Bob's window and use the displayed paths to tell the two files apart. To choose the destination yourself, use **Save as…** and select `from-alice` or `from-bob`. On the older Linux and Windows installers, **Export identity** opens the save dialog directly.
 3. Drop Alice's identity into Bob's window. In **Review incoming identity**, check the name and fingerprints and choose **Accept identity**. Repeat in the other direction. Each contact starts as **Unverified**. You can also use **Import → Choose files**, or **Copy armored identity** followed by **Import → Armored text → Import text**.
-4. In Bob's **Contacts**, click Alice's trust badge. Compare both **Signing key · SHA-256** and **Encryption key · SHA-256** against Alice's **My identity**. Click **Mark verified** only if both match. In Alice's window, verify Bob the same way. In a real exchange, compare the values over an independent channel such as a call with the person.
+4. In Bob's **Contacts**, click Alice's trust badge. In Alice's **My identity**, expand **Compare public key fingerprints**. Compare both SHA-256 fingerprints. The signing fingerprint identifies the public key Bob uses to verify Alice's messages. The encryption fingerprint identifies the public key Bob uses to send messages to Alice. Click **Mark verified** only if both match. In Alice's window, verify Bob the same way. In a real exchange, compare the values over an independent channel such as a call with the person.
 
 ## Send a message and get a reply
 

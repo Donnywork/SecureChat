@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/pem"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/options"
 	rt "github.com/wailsapp/wails/v2/pkg/runtime"
+	"securechat/internal/chat"
 )
 
 //go:embed tests/desktop-smoke.js
@@ -27,8 +29,9 @@ func init() {
 		if err != nil {
 			panic(err)
 		}
-		d.path = filepath.Join(root, "vault")
-		d.dataRoot = root
+		d.dataRoot = filepath.Join(root, "profile")
+		d.path = filepath.Join(d.dataRoot, "vault")
+		d.exchangeDir = filepath.Join(root, "exchange")
 		peer := &Desktop{path: filepath.Join(root, "peer")}
 		if err := peer.Open("Smoke peer", "smoke password", "smoke password", true); err != nil {
 			panic(err)
@@ -41,7 +44,28 @@ func init() {
 		app.OnDomReady = func(ctx context.Context) {
 			rt.EventsOnce(ctx, "smoke-result", func(data ...interface{}) {
 				passed = len(data) == 1 && data[0] == "ok"
-				fmt.Println("Native WebView lifecycle and composer export:", data)
+				if passed {
+					err := d.with(func(c *chat.Chat) error {
+						entries, err := os.ReadDir(d.exchangeDir)
+						if err != nil || len(entries) != 1 {
+							return fmt.Errorf("expected one identity file in the exchange folder")
+						}
+						bundle, err := os.ReadFile(filepath.Join(d.exchangeDir, entries[0].Name()))
+						if err != nil || !bytes.Equal(bundle, c.Bundle) {
+							return fmt.Errorf("public identity export differs from signed bundle")
+						}
+						_, contact, err := chat.InspectIdentity(bundle)
+						if err != nil || contact.ID != c.Self.ID {
+							return fmt.Errorf("exported identity did not verify")
+						}
+						return nil
+					})
+					if err != nil {
+						passed = false
+						data = []interface{}{err.Error()}
+					}
+				}
+				fmt.Println("Native WebView lifecycle, public identity file and composer export:", data)
 				rt.Quit(ctx)
 			})
 			rt.WindowExecJS(ctx, "("+desktopSmoke+")("+strconv.Quote(string(identity))+")")

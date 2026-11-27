@@ -307,6 +307,7 @@ article {
   font-size: 13px;
   font-weight: 650;
 }
+.identity-path { overflow-wrap: anywhere; }
 .fingerprints dd {
   margin: 4px 0 14px;
   overflow-wrap: anywhere;

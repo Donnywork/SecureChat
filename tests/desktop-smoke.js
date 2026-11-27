@@ -42,7 +42,17 @@ async function desktopSmoke(identity) {
     refresh();
     await until(() => has("Start a conversation"), "open vault");
     button("My identity").click();
-    await until(() => has("Signing key"), "identity");
+    await until(() => button("Export identity"), "identity export button");
+    button("Export identity").click();
+    await until(() => document.querySelector(".identity-path code")?.textContent.endsWith(".pqidentity"), "public identity file path");
+    document.querySelector("details summary").click();
+    await until(() => has("Signing fingerprint") && has("Encryption fingerprint"), "both public fingerprints");
+    // Wails reports a dismissed native chooser as a rejected Error object.
+    const originalIdentity = api.Identity;
+    api.Identity = async () => { throw new Error("cancelled"); };
+    await exportWith("Save as…");
+    if (has("cancelled") || has("Public identity saved")) throw Error("Cancelled Save as reported a result");
+    api.Identity = originalIdentity;
     button("Close").click();
     await api.Lock();
     await until(() => has("Welcome back"), "locked vault");

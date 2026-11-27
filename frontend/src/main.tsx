@@ -37,6 +37,7 @@ function App() {
   const [v, set] = useState<View>();
   const [panel, open] = useState<Panel>("");
   const [notice, tell] = useState("");
+  const [identityPath, setIdentityPath] = useState("");
   const [busy, work] = useState(false);
   const [progress, count] = useState(0);
   const [search, filter] = useState("");
@@ -76,6 +77,7 @@ function App() {
     image("");
     confirmSave("");
     tell("");
+    setIdentityPath("");
     anchor.current = undefined;
     void refresh().catch((e) => tell(String(e)));
   };
@@ -86,7 +88,8 @@ function App() {
       const saveError = await pendingSave.current;
       await fn(saveError);
     } catch (e) {
-      if (String(e) !== "cancelled") tell(String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      if (message !== "cancelled") tell(message);
     } finally {
       try {
         await refresh();
@@ -440,13 +443,44 @@ function App() {
                 {panel === "My identity" ? (
                   <>
                     <h2>{v.self.name}</h2>
-                    <Fingerprints c={v.self} />
-                    <Button onClick={() => run(() => api.Identity(false))}>
+                    <p>
+                      Share one public identity file with your contact. Export saves it in
+                      the Secure Chat Exports folder in your home directory.
+                    </p>
+                    <Button
+                      disabled={busy}
+                      variant="contained"
+                      onClick={() => run(async () => {
+                        setIdentityPath("");
+                        setIdentityPath(await api.ExportIdentity());
+                      })}
+                    >
                       Export identity
                     </Button>
-                    <Button onClick={() => run(() => api.Identity(true))}>
+                    <Button disabled={busy} onClick={() => run(async () => {
+                      setIdentityPath("");
+                      await api.Identity(false);
+                      tell("Public identity saved");
+                    })}>
+                      Save as…
+                    </Button>
+                    <Button disabled={busy} onClick={() => run(async () => {
+                      await api.Identity(true);
+                      tell("Public identity copied");
+                    })}>
                       Copy armored identity
                     </Button>
+                    {identityPath && <p role="status" className="identity-path">Saved to <code>{identityPath}</code></p>}
+                    <details>
+                      <summary>Compare public key fingerprints</summary>
+                      <p>
+                        Your contacts use your public signing key to verify messages from you
+                        and your public encryption key to send messages only you can open.
+                        Compare both fingerprints with your contact. This export contains only
+                        public identity information.
+                      </p>
+                      <Fingerprints c={v.self} />
+                    </details>
                   </>
                 ) : panel === "Import" ? (
                   <div className="fields">

@@ -52,7 +52,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	d := &Desktop{path: filepath.Join(p.dir, "vault"), dataRoot: dataRoot}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		panic("home directory unavailable")
+	}
+	d := &Desktop{path: filepath.Join(p.dir, "vault"), dataRoot: dataRoot, exchangeDir: filepath.Join(home, "Secure Chat Exports")}
 	app := &options.App{
 		Title: p.title, Width: 1180, Height: 780, MinWidth: 720, MinHeight: 530,
 		AssetServer: &assetserver.Options{Assets: assets}, OnStartup: d.start,

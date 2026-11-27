@@ -72,6 +72,7 @@ interface API {
   ReviewRestore(password: string): Promise<Summary>;
   FinishRestore(accept: boolean): Promise<void>;
   Identity(copy: boolean): Promise<void>;
+  ExportIdentity(): Promise<string>;
   Export(contact: string, id: string, copy: boolean): Promise<void>;
   Pick(): Promise<void>;
   Paste(text: string): Promise<string>;

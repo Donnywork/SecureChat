@@ -12,9 +12,9 @@ import {
 export function Fingerprints({ c }: { c: Contact }) {
   return (
     <dl className="fingerprints">
-      <dt>Signing key · SHA-256</dt>
+      <dt>Signing fingerprint · SHA-256</dt>
       <dd>{c.sign_fp}</dd>
-      <dt>Encryption key · SHA-256</dt>
+      <dt>Encryption fingerprint · SHA-256</dt>
       <dd>{c.kem_fp}</dd>
     </dl>
   );

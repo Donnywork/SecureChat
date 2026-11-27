@@ -24,7 +24,7 @@ var errCancel = errors.New("cancelled")
 const maxArmor = 16 << 20
 
 func (d *Desktop) save(name string, write func(io.Writer) error) error {
-	path, err := rt.SaveFileDialog(d.ctx, rt.SaveDialogOptions{Title: "Save file", DefaultFilename: name})
+	path, err := rt.SaveFileDialog(d.ctx, rt.SaveDialogOptions{Title: "Save file", DefaultFilename: name, CanCreateDirectories: true})
 	if err != nil {
 		return err
 	}
@@ -58,6 +58,24 @@ func saveOutsideProfiles(dataRoot, path string, write func(io.Writer) error) err
 	}
 	return vault.Atomic(filepath.Join(dir, filepath.Base(path)), write)
 }
+
+// ExportIdentity publishes the signed public bundle in a folder shared by the
+// local profiles. The renderer cannot select a filesystem path for this call.
+func (d *Desktop) ExportIdentity() (string, error) {
+	var path string
+	err := d.with(func(c *chat.Chat) error {
+		if err := os.MkdirAll(d.exchangeDir, 0700); err != nil {
+			return err
+		}
+		path = filepath.Join(d.exchangeDir, "identity-"+vault.RandomID()+".pqidentity")
+		return saveOutsideProfiles(d.dataRoot, path, func(w io.Writer) error { _, err := w.Write(c.Bundle); return err })
+	})
+	if err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
 func (d *Desktop) Identity(copyText bool) error {
 	return d.with(func(c *chat.Chat) error {
 		if copyText {
