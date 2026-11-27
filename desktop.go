@@ -50,7 +50,15 @@ var errLocked = errors.New("unlock your vault first")
 
 func (d *Desktop) start(ctx context.Context) {
 	d.ctx = ctx
-	rt.OnFileDrop(ctx, func(_, _ int, paths []string) { d.importPaths(paths) })
+	// Native drops carry []string. A renderer-originated JSON event carries
+	// []interface{} and must never grant filesystem access.
+	rt.EventsOn(ctx, "wails:file-drop", func(args ...interface{}) {
+		if len(args) == 3 {
+			if paths, ok := args[2].([]string); ok {
+				d.importPaths(paths)
+			}
+		}
+	})
 	go func() {
 		tick := time.NewTicker(5 * time.Second)
 		defer tick.Stop()
@@ -283,9 +291,9 @@ func (d *Desktop) FinishRestore(accept bool) error {
 	if _, err := os.Lstat(d.path); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("vault already exists")
 	}
-	if err := os.Rename(d.staging, d.path); err != nil {
+	if err := vault.PublishVault(d.staging, d.path); err != nil {
 		return err
 	}
 	d.staging = ""
-	return vault.SyncDirectory(filepath.Dir(d.path))
+	return nil
 }

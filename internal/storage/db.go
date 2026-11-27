@@ -137,9 +137,16 @@ func (d *DB) Transaction(fn func() error) error {
 	if err := d.Exec("BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
-	defer d.Exec("ROLLBACK")
+	committed := false
+	defer func() {
+		if !committed {
+			_ = d.Exec("ROLLBACK")
+		}
+	}()
 	if err := fn(); err != nil {
 		return err
 	}
-	return d.Exec("COMMIT")
+	err := d.Exec("COMMIT")
+	committed = err == nil
+	return err
 }

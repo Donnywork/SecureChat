@@ -56,6 +56,9 @@ func pack(m manifest, copyFile func(int, io.Writer) error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(meta) > 2<<20 {
+		return nil, errors.New("encoded message metadata exceeds 2 MiB")
+	}
 	var buf bytes.Buffer
 	t := tar.NewWriter(&buf)
 	header := func(name string, n int64) error {

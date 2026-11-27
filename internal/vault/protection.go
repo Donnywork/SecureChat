@@ -73,14 +73,6 @@ func Unwrap(magic, password string, header []byte) ([]byte, error) {
 	}
 	return key, nil
 }
-func SyncDirectory(path string) error {
-	d, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
-}
 func Atomic(path string, write func(io.Writer) error) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".pending-")
@@ -98,10 +90,7 @@ func Atomic(path string, write func(io.Writer) error) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	if err = os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	return SyncDirectory(dir)
+	return publish(f.Name(), path, true)
 }
 func readHeader(dir string) ([]byte, error) {
 	f, err := os.Open(filepath.Join(dir, "bootstrap"))

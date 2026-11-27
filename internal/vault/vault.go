@@ -64,16 +64,17 @@ func Create(path, password string, initialize func(*Vault) error) (*Vault, error
 		return nil, err
 	}
 	v.Close()
-	if err = SyncDirectory(stage); err != nil {
-		return nil, err
-	}
-	if err = os.Rename(stage, path); err != nil {
-		return nil, err
-	}
-	if err = SyncDirectory(parent); err != nil {
+	if err = PublishVault(stage, path); err != nil {
 		return nil, err
 	}
 	return openMaster(path, master, false)
+}
+
+func PublishVault(stage, path string) error {
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("destination vault already exists or is inaccessible")
+	}
+	return publish(stage, path, false)
 }
 func Open(path, password string) (*Vault, error) {
 	header, err := readHeader(path)
