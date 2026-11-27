@@ -145,9 +145,17 @@ const MaxAttachment = 1 << 30
 
 func (v *Vault) PutBlob(src io.Reader) (string, int64, error) {
 	id := RandomID()
+	n, err := v.RestoreBlob(id, src)
+	return id, n, err
+}
+
+func (v *Vault) RestoreBlob(id string, src io.Reader) (int64, error) {
+	if !ValidID(id) {
+		return 0, errors.New("invalid attachment identifier")
+	}
 	a, err := v.blobCipher()
 	if err != nil {
-		return "", 0, err
+		return 0, err
 	}
 	var n int64
 	err = Atomic(filepath.Join(v.Dir, "files", id), func(w io.Writer) error {
@@ -164,7 +172,7 @@ func (v *Vault) PutBlob(src io.Reader) (string, int64, error) {
 		}
 		return ew.Close()
 	})
-	return id, n, err
+	return n, err
 }
 func (v *Vault) ReadBlob(id string, w io.Writer) error {
 	if !ValidID(id) {
