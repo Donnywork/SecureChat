@@ -41,7 +41,7 @@ func TestBackupRestore(t *testing.T) {
 		must(t, err)
 		r, err := restored.Receive(packet)
 		must(t, err)
-		if r.Status != "Duplicate" {
+		if (attachments && r.Status != "Duplicate") || (!attachments && r.Status != "Attachments restored") {
 			t.Fatal(r.Status)
 		}
 		ms, err := restored.Messages(a.Self.ID)

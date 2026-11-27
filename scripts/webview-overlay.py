@@ -3,6 +3,7 @@ import pathlib
 import shutil
 import subprocess
 
+subprocess.run(['go', 'mod', 'download', 'github.com/wailsapp/wails/v2'], check=True)
 root = pathlib.Path(subprocess.check_output(
     ['go', 'list', '-m', '-f', '{{.Dir}}', 'github.com/wailsapp/wails/v2'], text=True).strip())
 output = pathlib.Path('build/webview').resolve()

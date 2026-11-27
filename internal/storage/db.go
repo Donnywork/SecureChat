@@ -5,6 +5,8 @@ package storage
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../build/native/include -DSQLITE_HAS_CODEC
 #cgo LDFLAGS: ${SRCDIR}/../../build/native/lib/libsqlcipher.a ${SRCDIR}/../../build/native/lib/libcrypto.a
+#cgo linux LDFLAGS: -lm -ldl -lpthread
+#cgo windows LDFLAGS: -lws2_32 -lcrypt32 -lgdi32 -ladvapi32 -luser32 -lbcrypt
 #include <sqlite3.h>
 #include <stdlib.h>
 static int bind_text(sqlite3_stmt *s, int i, const char *p, int n) { return sqlite3_bind_text(s,i,p,n,SQLITE_TRANSIENT); }

@@ -139,9 +139,12 @@ func (c *Chat) Prepare(id string) (string, error) {
 	if contact.Trust != "Verified" && contact.Trust != "Unverified" {
 		return "", errors.New("contact is unavailable for encryption")
 	}
-	i, _, err := InspectIdentity(bundle)
+	i, pinned, err := InspectIdentity(bundle)
 	if err != nil {
 		return "", err
+	}
+	if pinned.ID != id || pinned.SignFP != contact.SignFP || pinned.KEMFP != contact.KEMFP {
+		return "", errors.New("stored contact fingerprints do not match the signed identity")
 	}
 	d, err := c.Draft(id)
 	if err != nil {
@@ -261,7 +264,7 @@ func (c *Chat) Receive(env []byte) (Result, error) {
 	}
 	msg := Message{ID: m.ID, Sender: m.Sender, Created: created.UTC().Format(utcLayout), Imported: timestamp(), Text: m.Text, SignFP: m.SignFP, State: "Signature valid", Files: []Attachment{}}
 	err = c.Vault.DB.Transaction(func() error {
-		rows, err := c.Vault.DB.Query("SELECT digest FROM messages WHERE sender=? AND id=?", m.Sender, m.ID)
+		rows, err := c.Vault.DB.Query("SELECT digest,body FROM messages WHERE sender=? AND id=?", m.Sender, m.ID)
 		if err != nil {
 			return err
 		}
@@ -270,6 +273,31 @@ func (c *Chat) Receive(env []byte) (Result, error) {
 				return errors.New("conflicting content for an existing signed message ID")
 			}
 			result.Status = "Duplicate"
+			var stored Message
+			if err := decode(rows[0][1], &stored); err != nil {
+				return err
+			}
+			if len(stored.Files) != len(files) {
+				return errors.New("stored attachment metadata is inconsistent")
+			}
+			for i := range stored.Files {
+				if stored.Files[i].Blob != "" {
+					continue
+				}
+				blob, _, err := c.Vault.PutBlob(bytes.NewReader(files[i]))
+				if err != nil {
+					return err
+				}
+				stored.Files[i] = Attachment{m.Attachments[i], blob}
+				result.Status = "Attachments restored"
+			}
+			if result.Status == "Attachments restored" {
+				body, err := json.Marshal(stored)
+				if err != nil {
+					return err
+				}
+				return c.Vault.DB.Exec("UPDATE messages SET body=? WHERE sender=? AND id=?", body, m.Sender, m.ID)
+			}
 			return nil
 		}
 		for n, f := range m.Attachments {

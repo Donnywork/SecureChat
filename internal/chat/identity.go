@@ -3,8 +3,10 @@ package chat
 import (
 	"bytes"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
-	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -44,13 +46,8 @@ const utcLayout = "2006-01-02T15:04:05.000000000Z"
 func timestamp() string { return time.Now().UTC().Format(utcLayout) }
 
 func decode(raw []byte, v any) error {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(v); err != nil {
+	if err := jsonv2.Unmarshal(raw, v, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return errors.New("invalid package metadata")
-	}
-	if err := d.Decode(new(any)); err != io.EOF {
-		return errors.New("trailing metadata")
 	}
 	return nil
 }
@@ -58,12 +55,19 @@ func safeName(name string, max int) bool {
 	return strings.TrimSpace(name) != "" && len(name) <= max && utf8.ValidString(name) && strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0
 }
 func InspectIdentity(bundle []byte) (Identity, Contact, error) {
+	return inspectIdentity(bundle, false)
+}
+func inspectIdentity(bundle []byte, archived bool) (Identity, Contact, error) {
 	var i Identity
 	var c Contact
 	if len(bundle) > maxIdentity {
 		return i, c, pq.ErrProfile
 	}
-	data, signer, err := pq.Verify(bundle)
+	verify, validate := pq.Verify, pq.Validate
+	if archived {
+		verify, validate = pq.VerifyArchived, pq.ValidateArchived
+	}
+	data, signer, err := verify(bundle)
 	if err != nil {
 		return i, c, err
 	}
@@ -76,7 +80,7 @@ func InspectIdentity(bundle []byte) (Identity, Contact, error) {
 	if _, err = time.Parse(time.RFC3339Nano, i.Created); err != nil {
 		return i, c, errors.New("invalid identity timestamp")
 	}
-	s, k, err := pq.Validate(i.Sign, i.KEM)
+	s, k, err := validate(i.Sign, i.KEM)
 	if err != nil {
 		return i, c, err
 	}
@@ -142,7 +146,7 @@ func Load(v *vault.Vault) (*Chat, error) {
 		return nil, errors.New("missing personal identity")
 	}
 	bundle := rows[0][0]
-	_, self, err := InspectIdentity(bundle)
+	_, self, err := inspectIdentity(bundle, true)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +159,39 @@ func Load(v *vault.Vault) (*Chat, error) {
 	if err = decode(raw, &keys); err != nil {
 		return nil, err
 	}
-	return &Chat{v, self, bundle, keys}, nil
+	c := &Chat{v, self, bundle, keys}
+	if err := c.collectUnusedFiles(); err != nil {
+		clear(keys.SignKey)
+		clear(keys.KEMKey)
+		return nil, err
+	}
+	return c, nil
+}
+
+// Only the encrypted database can publish a file reference. A crash before
+// commit, a cancelled approval or a removed draft may leave an opaque file.
+func (c *Chat) collectUnusedFiles() error {
+	rows, err := c.Vault.DB.Query(`SELECT envelope FROM messages WHERE envelope<>'' UNION SELECT json_extract(f.value,'$.blob') FROM messages m,json_each(CAST(m.body AS TEXT),'$.files') f UNION SELECT json_extract(f.value,'$.blob') FROM drafts d,json_each(CAST(d.body AS TEXT),'$.files') f`)
+	if err != nil {
+		return err
+	}
+	keep := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		keep[string(row[0])] = true
+	}
+	folder := filepath.Join(c.Vault.Dir, "files")
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && !keep[entry.Name()] && (vault.ValidID(entry.Name()) || strings.HasPrefix(entry.Name(), ".pending-")) {
+			if err := os.Remove(filepath.Join(folder, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 func (c *Chat) Close() { clear(c.keys.SignKey); clear(c.keys.KEMKey); c.Vault.Close(); *c = Chat{} }
 func (c *Chat) Contacts() ([]Contact, error) {

@@ -288,21 +288,14 @@ func Restore(ctx context.Context, path, password string, in io.Reader, progress 
 	if b.Version != 1 {
 		return summary, errors.New("unsupported backup version")
 	}
-	i, self, err := InspectIdentity(b.Identity)
+	i, self, err := inspectIdentity(b.Identity, true)
 	if err != nil {
 		return summary, err
 	}
 	if !bytes.Equal(i.Sign, b.Keys.SignCert) || !bytes.Equal(i.KEM, b.Keys.KEMCert) {
 		return summary, errors.New("backup identity mismatch")
 	}
-	challenge := make([]byte, 32)
-	rand.Read(challenge)
-	sealed, err := pq.Seal(b.Keys, i.KEM, challenge)
-	if err != nil {
-		return summary, err
-	}
-	opened, _, err := pq.Open(b.Keys, sealed)
-	if err != nil || !bytes.Equal(challenge, opened) {
+	if !pq.KeyMatches(i.Sign, b.Keys.SignKey) || !pq.KeyMatches(i.KEM, b.Keys.KEMKey) {
 		return summary, errors.New("backup private keys do not match identity")
 	}
 	v, err := vault.Create(path, password, func(v *vault.Vault) error {

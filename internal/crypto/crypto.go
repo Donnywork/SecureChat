@@ -45,8 +45,14 @@ func Generate() (Keys, error) {
 }
 
 func Validate(sign, kem []byte) (string, string, error) {
+	return validate(sign, kem, 0)
+}
+
+func ValidateArchived(sign, kem []byte) (string, string, error) { return validate(sign, kem, 1) }
+
+func validate(sign, kem []byte, archived C.int) (string, string, error) {
 	var a, b [32]byte
-	if len(sign) == 0 || len(kem) == 0 || len(sign) > maxCert || len(kem) > maxCert || C.pq_validate(buf(sign), buf(kem), buf(a[:]).p, buf(b[:]).p) != 1 {
+	if len(sign) == 0 || len(kem) == 0 || len(sign) > maxCert || len(kem) > maxCert || C.pq_validate(buf(sign), buf(kem), buf(a[:]).p, buf(b[:]).p, archived) != 1 {
 		return "", "", ErrCertificate
 	}
 	return hex.EncodeToString(a[:]), hex.EncodeToString(b[:]), nil
@@ -71,11 +77,18 @@ func Sign(cert, key, data []byte) ([]byte, error) {
 }
 
 func Verify(data []byte) (content, signer []byte, err error) {
+	return verify(data, 0)
+}
+func VerifyArchived(data []byte) (content, signer []byte, err error) { return verify(data, 1) }
+func KeyMatches(cert, priv []byte) bool {
+	return len(cert) <= maxCert && len(priv) <= maxCert && C.pq_key_matches(buf(cert), buf(priv)) == 1
+}
+func verify(data []byte, archived C.int) (content, signer []byte, err error) {
 	if !signedProfile(data) {
 		return nil, nil, ErrProfile
 	}
 	var out, cert C.pq_buf
-	ok := C.pq_verify(buf(data), &out, &cert)
+	ok := C.pq_verify(buf(data), &out, &cert, archived)
 	defer C.release(out)
 	defer C.release(cert)
 	if ok != 1 {
