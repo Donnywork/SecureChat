@@ -50,9 +50,9 @@ textarea:focus-visible {
   --accent: #dec3a7;
 }
 aside {
-  width: clamp(185px, 20vw, 246px);
+  width: clamp(208px, 24vw, 350px);
   flex-shrink: 0;
-  padding: 19px 12px 12px;
+  padding: 0 12px 12px;
   background: var(--rail);
   border-right: 1px solid var(--line);
   display: flex;
@@ -66,8 +66,51 @@ aside[hidden] {
   font: 400 26px/1.2 var(--serif);
   letter-spacing: -0.045em;
 }
-aside .brand {
-  margin: 0 10px 23px;
+.rail-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 50px;
+  flex: none;
+  margin: 0 -12px 12px;
+  padding: 0 8px 0 18px;
+}
+.rail-title {
+  margin-right: auto;
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.045em;
+  white-space: nowrap;
+}
+.rail-toolbar .icon-button,
+.sidebar-toggle.icon-button {
+  color: var(--muted);
+  width: 42px;
+  height: 42px;
+}
+.sidebar-toggle.icon-button {
+  background: var(--line);
+}
+.app[data-theme="dark"] aside {
+  background: #212121;
+}
+.app[data-theme="dark"] .sidebar-toggle {
+  background: #383838;
+}
+.rail-toolbar .icon-button:hover,
+.sidebar-toggle.icon-button:hover {
+  color: var(--ink);
+  background: var(--line);
+}
+.rail-toolbar .icon-button svg,
+.sidebar-toggle.icon-button svg {
+  width: 22px;
+  height: 22px;
+}
+.rail-search {
+  background: var(--surface);
+  margin-bottom: 4px;
 }
 aside button,
 .icon-button,
@@ -642,9 +685,6 @@ article {
   flex-shrink: 0;
 }
 @media (max-height: 680px) {
-  aside .brand {
-    margin-bottom: 15px;
-  }
   .rail-heading {
     margin-top: 16px;
   }
@@ -673,6 +713,17 @@ article {
   margin-bottom: 3px;
 }
 @media (max-width: 850px) {
+  .rail-toolbar {
+    padding-left: 12px;
+    gap: 2px;
+  }
+  .rail-title {
+    font-size: 20px;
+  }
+  .rail-toolbar .icon-button {
+    width: 35px;
+    height: 35px;
+  }
   .conversation {
     --gutter: 18px;
   }

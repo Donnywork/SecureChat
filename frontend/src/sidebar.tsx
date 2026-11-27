@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type Ref } from "react";
 import { Menu, MenuItem } from "@mui/material";
 import {
   Archive,
@@ -7,6 +7,7 @@ import {
   Fingerprint,
   Import,
   LockKeyhole,
+  PanelLeft,
   Search,
   Settings2,
   SquarePen,
@@ -22,6 +23,31 @@ const profileActions = [
   ["Backup", Archive],
 ] as const;
 
+export function SidebarToggle({
+  expanded,
+  toggle,
+  buttonRef,
+}: {
+  expanded: boolean;
+  toggle: () => void;
+  buttonRef: Ref<HTMLButtonElement>;
+}) {
+  const label = expanded ? "Collapse sidebar" : "Expand sidebar";
+  return (
+    <button
+      className="icon-button sidebar-toggle"
+      ref={buttonRef}
+      aria-label={label}
+      title={label}
+      aria-controls="chat-sidebar"
+      aria-expanded={expanded}
+      onClick={toggle}
+    >
+      <PanelLeft />
+    </button>
+  );
+}
+
 export function Sidebar({
   self,
   contacts,
@@ -31,6 +57,8 @@ export function Sidebar({
   open,
   lock,
   hidden,
+  toggle,
+  toggleRef,
 }: {
   self: Contact;
   contacts: Contact[];
@@ -40,15 +68,59 @@ export function Sidebar({
   open: (panel: Panel) => void;
   lock: () => void;
   hidden: boolean;
+  toggle: () => void;
+  toggleRef: Ref<HTMLButtonElement>;
 }) {
   const [query, search] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchButton = useRef<HTMLButtonElement>(null);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const visible = contacts.filter((c) =>
     label(c).toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
     <aside id="chat-sidebar" hidden={hidden} aria-label="Workspace navigation">
-      <div className="brand">Secure Chat</div>
+      <div className="rail-toolbar">
+        <div className="rail-title">Secure Chat</div>
+        <button
+          className="icon-button"
+          ref={searchButton}
+          aria-label="Search chats"
+          title="Search chats"
+          aria-expanded={searchOpen}
+          aria-controls={searchOpen ? "chat-filter" : undefined}
+          onClick={() => {
+            search("");
+            setSearchOpen(!searchOpen);
+          }}
+        >
+          <Search />
+        </button>
+        {!hidden && (
+          <SidebarToggle expanded toggle={toggle} buttonRef={toggleRef} />
+        )}
+      </div>
+      {searchOpen && (
+        <div className="rail-search">
+          <input
+            id="chat-filter"
+            type="search"
+            autoFocus
+            aria-label="Find conversation"
+            placeholder="Search chats"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                search("");
+                setSearchOpen(false);
+                searchButton.current?.focus();
+              }
+            }}
+          />
+        </div>
+      )}
       <div className="rail-actions">
         <button onClick={() => open("Contacts")}>
           <SquarePen />
@@ -58,16 +130,6 @@ export function Sidebar({
           <Import />
           Import
         </button>
-        <label className="rail-search">
-          <Search />
-          <input
-            type="search"
-            aria-label="Find conversation"
-            placeholder="Search chats"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-        </label>
       </div>
       <div className="rail-heading">Conversations</div>
       <nav aria-label="Conversations">

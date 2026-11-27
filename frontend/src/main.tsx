@@ -23,8 +23,6 @@ import {
   ArrowUp,
   ArrowUpFromLine,
   FileText,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plus,
   ShieldCheck,
   ShieldQuestionMark,
@@ -35,7 +33,7 @@ import { Backup, Fingerprints, Gate, Settings } from "./dialogs";
 import { IdentityPanel } from "./identity";
 import { MessageExport } from "./message-export";
 
-import { Sidebar, type Panel } from "./sidebar";
+import { Sidebar, SidebarToggle, type Panel } from "./sidebar";
 const localDate = (s: string) =>
   new Date(s).toLocaleDateString(undefined, {
     day: "numeric",
@@ -59,6 +57,14 @@ function App() {
   const [cancellable, setCancellable] = useState(false);
   const [progress, count] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const sidebarToggleRef = useRef<HTMLButtonElement>(null);
+  const priorSidebarOpen = useRef(sidebarOpen);
+  const toggleSidebar = () => setSidebarOpen((expanded) => !expanded);
+  useLayoutEffect(() => {
+    if (priorSidebarOpen.current !== sidebarOpen)
+      sidebarToggleRef.current?.focus();
+    priorSidebarOpen.current = sidebarOpen;
+  }, [sidebarOpen]);
   const [paste, typePaste] = useState("");
   const [text, type] = useState("");
   const [contact, inspect] = useState<Contact>();
@@ -350,21 +356,18 @@ function App() {
               open={open}
               lock={() => run(() => api.Lock())}
               hidden={!sidebarOpen}
+              toggle={toggleSidebar}
+              toggleRef={sidebarToggleRef}
             />
             <main className="conversation">
               <header>
-                <button
-                  className="icon-button sidebar-toggle"
-                  aria-label={
-                    sidebarOpen ? "Collapse sidebar" : "Expand sidebar"
-                  }
-                  title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
-                  aria-controls="chat-sidebar"
-                  aria-expanded={sidebarOpen}
-                  onClick={() => setSidebarOpen(!sidebarOpen)}
-                >
-                  {sidebarOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
-                </button>
+                {!sidebarOpen && (
+                  <SidebarToggle
+                    expanded={false}
+                    toggle={toggleSidebar}
+                    buttonRef={sidebarToggleRef}
+                  />
+                )}
                 <div className="thread-title">
                   <h2 title={current?.name}>
                     {current ? contactLabel(current) : "Workspace"}

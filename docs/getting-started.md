@@ -52,7 +52,7 @@ Linux stores the `SecureChat` directory under `$XDG_CONFIG_HOME`, or `~/.config`
 
 ## Exchange and verify identities
 
-Click your name at the bottom of the sidebar for **My identity**, **Contacts**, **Settings**, **Backup**, and **Lock vault**. The panel icon beside the conversation title hides or shows the sidebar. **New chat** also opens your contacts.
+Click your name at the bottom of the sidebar for **My identity**, **Contacts**, **Settings**, **Backup**, and **Lock vault**. Use the magnifying glass beside **Secure Chat** to search conversations. The round panel button hides the sidebar, then appears beside the conversation title so you can reopen it. **New chat** also opens your contacts.
 
 1. Create an exchange folder in Documents, outside the vault directories. Inside it, create `from-alice` and `from-bob` so files with the same suggested name stay separate.
 2. In Alice's **My identity** panel click **Browse…**, select `from-alice`, then click **Save identity file**. The panel shows the full saved path. You can also pick **Downloads** or **Secure Chat Exports** from **Save location**. Repeat in Bob's window with `from-bob`. On the older Linux and Windows installers, **Export identity** opens the save dialog directly.
