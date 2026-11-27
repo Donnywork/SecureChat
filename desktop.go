@@ -16,17 +16,18 @@ import (
 )
 
 type Desktop struct {
-	mu      sync.Mutex
-	ctx     context.Context
-	path    string
-	session *chat.Chat
-	active  string
-	last    time.Time
-	minutes int
-	pending map[string]approval
-	staging string
-	jobMu   sync.Mutex
-	cancel  context.CancelFunc
+	mu       sync.Mutex
+	ctx      context.Context
+	path     string
+	dataRoot string // Exclude all profiles from user-selected export destinations.
+	session  *chat.Chat
+	active   string
+	last     time.Time
+	minutes  int
+	pending  map[string]approval
+	staging  string
+	jobMu    sync.Mutex
+	cancel   context.CancelFunc
 }
 type approval struct {
 	Candidate chat.Contact `json:"candidate"`

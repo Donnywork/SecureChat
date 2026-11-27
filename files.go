@@ -35,7 +35,7 @@ func (d *Desktop) save(name string, write func(io.Writer) error) error {
 	if err != nil {
 		return err
 	}
-	profile, err := filepath.EvalSymlinks(filepath.Dir(d.path))
+	profile, err := filepath.EvalSymlinks(d.dataRoot)
 	if err != nil {
 		return err
 	}

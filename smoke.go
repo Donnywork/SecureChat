@@ -28,6 +28,7 @@ func init() {
 			panic(err)
 		}
 		d.path = filepath.Join(root, "vault")
+		d.dataRoot = root
 		peer := &Desktop{path: filepath.Join(root, "peer")}
 		if err := peer.Open("Smoke peer", "smoke password", "smoke password", true); err != nil {
 			panic(err)
