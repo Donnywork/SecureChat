@@ -39,7 +39,7 @@ fi
 "$ssl" cms -sign -binary -nodetach -nosmimecap -md sha512 -in input \
     -signer sign.pem -inkey sign.key -outform DER -out signed
 "$ssl" cms -encrypt -binary -in signed -aes-256-gcm -wrap aes-256-wrap \
-    -recip kem.pem -recip_kdf HKDF-SHA256 -outform DER -out encrypted
+    -keyid -recip kem.pem -recip_kdf HKDF-SHA256 -outform DER -out encrypted
 "$ssl" cms -decrypt -binary -inform DER -in encrypted -recip kem.pem -inkey kem.key -out opened
 cmp signed opened
 "$ssl" cms -verify -binary -inform DER -in opened -nointern -certfile sign.pem -CAfile sign.pem \
