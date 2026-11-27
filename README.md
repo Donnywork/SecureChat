@@ -1,23 +1,55 @@
 # Secure Chat
 
-Offline desktop chat using signed, encrypted files. The roadmap and acceptance criteria are in [project.md](project.md). The [architecture](docs/architecture.md) and [wire profile](docs/formats.md) describe the security boundaries and formats.
+Secure Chat is an offline desktop app for exchanging signed and encrypted messages and files. Each person keeps a password-protected vault on their own device. The app exports `.pqmsg` files for transfer over a channel of your choice.
 
-## Native development
+## Try a conversation
 
-On macOS ARM64, install Xcode Command Line Tools. The native build uses make, Perl, curl, tar, and shasum. The first build downloads the official OpenSSL 4.1.0 release and verifies the pinned SHA-256 before extraction. All native artifacts live in `build/`.
+1. Create a vault and save the master password. Losing the password means losing access to that vault.
+2. Open **My identity** and share the `.pqidentity` file or its armored text. Drop the other person's identity into the app, accept it, and compare both fingerprints through an independent channel before marking the contact verified.
+3. Select the contact, write a message, and add files. **Encrypt & export** saves the envelope. **Copy armored** copies an equivalent text representation. A cancelled save keeps the encrypted draft.
+4. Drop incoming messages anywhere in the window. The signed sender and recipient determine their conversation. The timeline uses the original signed timestamps. Each bubble shows its local export or signature status.
+5. Open **Backup** to choose conversations, attachments, drafts, and settings. Review the estimate and enter the current password. Restore from the first-launch screen into a fresh profile. Earlier backups keep their original passwords.
+
+## Build and run
+
+Use Go 1.27.3 with CGO, Node 24.22.3 and npm, Python 3, a C compiler, make, Perl, curl, patch, tar, and shasum. The initial build downloads and verifies dependencies. Subsequent app launches work offline. On macOS install Xcode Command Line Tools. On Ubuntu install `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev tcl-dev`. The Windows recipe uses MSYS2 UCRT64, GNU make, GCC, Tcl, and NSIS.
 
 ```sh
-make openssl
-make openssl-test
-make cms-test
-/usr/bin/time -l sh scripts/cms-roundtrip.sh 1024
-otool -L build/native/bin/openssl
+make desktop
+./build/secure-chat
+make package
 ```
 
-The CLI probe creates disposable synthetic data, certificates, and keys in a private temporary directory. It validates the certificate chain and compares the verified payload byte-for-byte. Use the built executable. Apple's `/usr/bin/openssl` on the development host is LibreSSL.
+`make package` produces a platform-native package, bundled license notices, and a SHA-256 checksum under `build/packages/`. The executables contain the frontend, SQLCipher, and libcrypto. Linux uses system GTK3 and WebKitGTK 4.1. Windows needs a current WebView2 runtime. For an offline Windows installation, stage Microsoft's Evergreen Standalone Installer in advance.
 
-On macOS 26.7.3 ARM64, the 1 GiB binary round trip took 13.09 seconds (78 MiB/s end-to-end). The maximum resident set size reported by `time -l` was 6,197,051,392 bytes. The standalone CLI occupied 6.5 MiB and linked only `/usr/lib/libSystem.B.dylib`. OpenSSL buffers definite-length DER. Its `-stream` mode emits indefinite-length BER. Budget several times the input size and process one large operation at a time. Windows and Linux packaging and performance require native validation.
+Open the `.dmg` and copy Secure Chat to Applications on macOS. On Ubuntu, install the `.deb` with `sudo apt install ./secure-chat_0.1.0_arm64.deb` from its directory. The Windows installer creates a per-user Start menu shortcut. Verify the local packages with `(cd build/packages && shasum -a 256 -c *.sha256)`.
 
-OpenSSL is distributed under Apache-2.0. Its source archive contains `LICENSE.txt`. On dependency updates, review published advisories and the supported-release table, verify the new upstream digest, rebuild from an empty build directory, inspect the linked libraries and run upstream, profile, and interoperability tests. [Official releases](https://openssl-library.org/source/)
+| Local build | Validation |
+| --- | --- |
+| macOS ARM64 | Built and launched on macOS 26.7.3. Native WebView onboarding, identity, lock and reopen checks passed. The DMG uses an ad-hoc signature. |
+| Ubuntu 24.04 ARM64 | Installed the Debian package in a local container. Go race tests passed. Native GTK/WebKit onboarding, lock and reopen passed on a virtual display with networking disconnected. |
+| Windows x64 | Cross-built with MinGW and packaged with NSIS. Native Windows execution and WebView2 behavior still require a Windows host. |
 
-As of November 26, 2026, 4.1.0 is the compatibility build. Distribution requires updating to a patched upstream release and repeating these tests. OpenSSL scheduled the release containing the published fixes for December 1. [November 10 advisory](https://openssl-library.org/news/secadv/20261110.txt) · [November 24 advisory](https://openssl-library.org/news/secadv/20261124.txt)
+For public macOS distribution, set `MAC_SIGN_ID` to a Developer ID Application identity when packaging. Submit the DMG using `xcrun notarytool submit` with an authorized keychain profile, staple the accepted ticket with `xcrun stapler staple`, and regenerate the checksum. The build host has no distribution signing identity. The GitHub Actions packaging workflow runs on manual dispatch.
+
+## Verification
+
+```sh
+make openssl-test cms-test
+make test sanitize smoke
+go test ./internal/crypto -run '^$' -fuzz FuzzProfile -fuzztime=10s
+go test ./internal/vault -run '^$' -bench BenchmarkPasswordKey
+go test -v -tags large ./internal/chat -run '^TestGiBAttachment$' -count=1
+```
+
+The native exchange test checks bidirectional CLI interoperability and rejection of invalid signatures, wrong recipients, tampering, and cipher changes. The Alice/Bob tests exercise identity acceptance, historical ordering, deduplication, conflicting IDs, encrypted drafts, and full and selective restore. `make sanitize` instruments the C bridge with ASan and UBSan. `make smoke` launches a separate test build with a temporary vault.
+
+The mixed-file test routes envelopes from two contacts in one batch, reports a damaged file and a duplicate, and verifies empty, text, PNG, and document attachments byte for byte. The restore tests check contact pins, preserved draft and theme selections, and rejection of tampered or internally inconsistent backups. The macOS ARM64 desktop executable measured 16,773,298 bytes. The DMG, ARM64 Debian package and Windows x64 installer measured 7,957,305, 6,442,066 and 7,977,683 bytes respectively.
+
+On an Apple M5 Pro with 48 GiB RAM, the 1 GiB Go attachment exchange took 14.53 seconds, about 70 MiB/s end to end. The receiver verified the original file digest. Maximum resident memory was 11,106,025,472 bytes. The standalone CLI round trip took 13.09 seconds and peaked at 6,197,051,392 bytes. Definite-length CMS DER buffers large inputs. Operations run serially, with a 1 GiB total attachment limit. Tink streams local file and backup encryption in 1 MiB segments. The backup manifest limit is 64 MiB. The Argon2id benchmark measured 33 ms for 64 MiB, three passes and four lanes on this host.
+
+## Cryptography and maintenance
+
+The build uses the official OpenSSL 4.1.0 release archive with all twelve upstream implementation fixes listed for 4.1 through November 24, 2026. Each fix has a pinned upstream commit and SHA-256 digest. One later QUIC API integration-test hunk depends on an unreleased test harness. The pinned release suite plus applicable upstream unit-test changes passed 3,209 tests. OpenSSL scheduled 4.1.1 for December 1. On upgrade, replace the release pin, retire superseded patches, rebuild both native libraries, and repeat the CMS and packaging checks. [Patch manifest](scripts/openssl-fixes.lock) · [OpenSSL advisories](https://openssl-library.org/news/vulnerabilities-4.1/) · [Official releases](https://openssl-library.org/source/)
+
+The remaining dependency versions and integrity hashes are in `go.mod`, `go.sum`, `frontend/package-lock.json`, and `scripts/build-sqlcipher.sh`. Review security advisories and the small WebView privacy integrations when updating dependencies. [Threat model and architecture](docs/architecture.md) · [Wire profile](docs/formats.md) · [Project requirements](project.md)
