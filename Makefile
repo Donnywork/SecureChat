@@ -35,3 +35,12 @@ desktop: frontend sqlcipher
 smoke: desktop
 	go build -modfile=build/desktop.mod -tags '$(TAGS),smoke' -trimpath -o build/secure-chat-smoke .
 	build/secure-chat-smoke
+
+.PHONY: package
+package: desktop
+	sh scripts/package.sh
+
+.PHONY: sanitize
+sanitize: openssl
+	$(CC) -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -Ibuild/native/include -Iinternal/crypto internal/crypto/bridge.c tests/native-sanitize.c build/native/lib/libcrypto.a -o build/native-sanitize
+	build/native-sanitize

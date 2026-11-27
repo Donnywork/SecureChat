@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Secure Chat
+Comment=Exchange signed and encrypted message files
+Exec=/usr/bin/secure-chat
+Terminal=false
+Categories=Utility;Security;
