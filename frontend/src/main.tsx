@@ -20,6 +20,7 @@ import "@fontsource-variable/dm-sans/wght.css";
 import "./style.css";
 import { api, size, type Contact, type View } from "./api";
 import { Backup, Fingerprints, Gate, Settings } from "./dialogs";
+import { IdentityPanel } from "./identity";
 
 type Panel = "Contacts" | "My identity" | "Import" | "Settings" | "Backup" | "";
 const localDate = (s: string) =>
@@ -37,7 +38,6 @@ function App() {
   const [v, set] = useState<View>();
   const [panel, open] = useState<Panel>("");
   const [notice, tell] = useState("");
-  const [identityPath, setIdentityPath] = useState("");
   const [busy, work] = useState(false);
   const [progress, count] = useState(0);
   const [search, filter] = useState("");
@@ -77,7 +77,6 @@ function App() {
     image("");
     confirmSave("");
     tell("");
-    setIdentityPath("");
     anchor.current = undefined;
     void refresh().catch((e) => tell(String(e)));
   };
@@ -163,12 +162,17 @@ function App() {
         palette: {
           mode: v?.theme || "light",
           primary: { main: v?.theme === "dark" ? "#91d8ca" : "#086555" },
+          background: v?.theme === "dark" ? { default: "#151c1c", paper: "#202929" } : { default: "#fafbf9", paper: "#ffffff" },
         },
         typography: {
           fontFamily: '"DM Sans Variable",system-ui,sans-serif',
           button: { textTransform: "none", fontWeight: 650 },
         },
         shape: { borderRadius: 10 },
+        components: {
+          MuiButton: { defaultProps: { disableElevation: true } },
+          MuiDialog: { styleOverrides: { paper: { borderRadius: 18 } } },
+        },
       }),
     [v?.theme],
   );
@@ -239,7 +243,8 @@ function App() {
                 onChange={(e) => filter(e.target.value)}
               />
               <div className="label">Conversations</div>
-              <nav>
+              <nav aria-label="Conversations">
+                {search && !contacts.some(c => c.name.toLowerCase().includes(search.toLowerCase())) && <p className="no-matches">No matching conversations</p>}
                 {contacts
                   .filter((c) =>
                     c.name.toLowerCase().includes(search.toLowerCase()),
@@ -247,6 +252,7 @@ function App() {
                   .map((c) => (
                     <button
                       className={v.active === c.id ? "selected" : ""}
+                      aria-current={v.active === c.id ? "page" : undefined}
                       key={c.id}
                       onClick={() => choose(c.id)}
                     >
@@ -325,7 +331,7 @@ function App() {
                             date !== localDate(msgs[i - 1].created)) && (
                             <div className="date">{date}</div>
                           )}
-                          <article className={mine ? "mine" : ""}>
+                    <article className={mine ? "mine" : ""}>
                             <div className="by">
                               {mine ? "You" : current.name} · {time(m.created)}
                             </div>
@@ -403,13 +409,18 @@ function App() {
                     })}
                   </div>
                   <div className="composer">
-                    {(v.draft.files || []).map((f) => (
+                    {!!v.draft.files?.length && <div className="draft-files" aria-label="Attachments in this message">
+                      <strong>{v.draft.files.length} {v.draft.files.length === 1 ? "file" : "files"} in this message · {size(v.draft.files.reduce((n,f) => n + f.size, 0))}</strong>
+                      <div>{v.draft.files.map((f) => (
                       <Chip
                         key={f.blob}
                         label={f.name}
+                        title={f.name}
+                        disabled={busy}
                         onDelete={() => run(() => api.Remove(v.active, f.blob))}
                       />
-                    ))}
+                      ))}</div>
+                    </div>}
                     <textarea
                       aria-label="Message"
                       placeholder={`Message ${current.name}…`}
@@ -417,9 +428,12 @@ function App() {
                       readOnly={busy}
                       onChange={(e) => edit(e.target.value)}
                     />
-                    <div className="row">
-                      <Button onClick={() => run(() => api.Pick())}>
-                        ＋ Attach
+                    <div className="row composer-actions">
+                      <Button disabled={busy} onClick={() => run(async () => {
+                        const result = await api.AttachFiles(v.active);
+                        if (result) tell(result);
+                      })}>
+                        Attach files…
                       </Button>
                       <span className="spacer" />
                       <Button disabled={busy} onClick={() => send(true)}>
@@ -437,56 +451,16 @@ function App() {
                 </>
               )}
             </main>
-            <Dialog open={!!panel} onClose={close} fullWidth maxWidth="sm">
-              <DialogTitle>{panel}</DialogTitle>
+            <Dialog open={!!panel} onClose={close} fullWidth maxWidth="sm" aria-labelledby="panel-title">
+              <DialogTitle id="panel-title">{panel}</DialogTitle>
               <DialogContent>
                 {panel === "My identity" ? (
-                  <>
-                    <h2>{v.self.name}</h2>
-                    <p>
-                      Share one public identity file with your contact. Export saves it in
-                      the Secure Chat Exports folder in your home directory.
-                    </p>
-                    <Button
-                      disabled={busy}
-                      variant="contained"
-                      onClick={() => run(async () => {
-                        setIdentityPath("");
-                        setIdentityPath(await api.ExportIdentity());
-                      })}
-                    >
-                      Export identity
-                    </Button>
-                    <Button disabled={busy} onClick={() => run(async () => {
-                      setIdentityPath("");
-                      await api.Identity(false);
-                      tell("Public identity saved");
-                    })}>
-                      Save as…
-                    </Button>
-                    <Button disabled={busy} onClick={() => run(async () => {
-                      await api.Identity(true);
-                      tell("Public identity copied");
-                    })}>
-                      Copy armored identity
-                    </Button>
-                    {identityPath && <p role="status" className="identity-path">Saved to <code>{identityPath}</code></p>}
-                    <details>
-                      <summary>Compare public key fingerprints</summary>
-                      <p>
-                        Your contacts use your public signing key to verify messages from you
-                        and your public encryption key to send messages only you can open.
-                        Compare both fingerprints with your contact. This export contains only
-                        public identity information.
-                      </p>
-                      <Fingerprints c={v.self} />
-                    </details>
-                  </>
+                  <IdentityPanel self={v.self} />
                 ) : panel === "Import" ? (
                   <div className="fields">
                     <p>
-                      Drop files anywhere, choose files, or paste an armored
-                      identity or message.
+                      Select several .pqmsg or identity files at once, or drop them into the window.
+                      Each message goes to its sender’s conversation.
                     </p>
                     <Button
                       variant="outlined"

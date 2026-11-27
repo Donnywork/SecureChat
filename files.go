@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	_ "image/png"
@@ -59,15 +60,44 @@ func saveOutsideProfiles(dataRoot, path string, write func(io.Writer) error) err
 	return vault.Atomic(filepath.Join(dir, filepath.Base(path)), write)
 }
 
-// ExportIdentity publishes the signed public bundle in a folder shared by the
-// local profiles. The renderer cannot select a filesystem path for this call.
-func (d *Desktop) ExportIdentity() (string, error) {
+func (d *Desktop) ChooseIdentityFolder() (string, error) {
+	var folder string
+	err := d.with(func(_ *chat.Chat) error {
+		start := d.identityFolder
+		if start == "" {
+			start = filepath.Dir(d.exchangeDir)
+		}
+		chosen, err := d.pickFolder(d.ctx, rt.OpenDialogOptions{Title: "Choose a folder for your public identity", DefaultDirectory: start, CanCreateDirectories: true})
+		if err == nil && chosen != "" {
+			d.identityFolder = chosen
+			folder = chosen
+		}
+		return err
+	})
+	return folder, err
+}
+
+// Only a preset or a folder picked through the native dialog may receive an export.
+func (d *Desktop) ExportIdentity(location string) (string, error) {
 	var path string
 	err := d.with(func(c *chat.Chat) error {
-		if err := os.MkdirAll(d.exchangeDir, 0700); err != nil {
-			return err
+		dir := d.exchangeDir
+		switch location {
+		case "exports":
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				return err
+			}
+		case "chosen":
+			dir = d.identityFolder
+			if dir == "" {
+				return errors.New("choose a folder first")
+			}
+		case "downloads":
+			dir = filepath.Join(filepath.Dir(d.exchangeDir), "Downloads")
+		default:
+			return errors.New("unknown export destination")
 		}
-		path = filepath.Join(d.exchangeDir, "identity-"+vault.RandomID()+".pqidentity")
+		path = filepath.Join(dir, "identity-"+vault.RandomID()+".pqidentity")
 		return saveOutsideProfiles(d.dataRoot, path, func(w io.Writer) error { _, err := w.Write(c.Bundle); return err })
 	})
 	if err != nil {
@@ -76,12 +106,9 @@ func (d *Desktop) ExportIdentity() (string, error) {
 	return path, nil
 }
 
-func (d *Desktop) Identity(copyText bool) error {
+func (d *Desktop) CopyIdentity() error {
 	return d.with(func(c *chat.Chat) error {
-		if copyText {
-			return rt.ClipboardSetText(d.ctx, string(pem.EncodeToMemory(&pem.Block{Type: "PQ IDENTITY", Bytes: c.Bundle})))
-		}
-		return d.save("identity.pqidentity", func(w io.Writer) error { _, err := w.Write(c.Bundle); return err })
+		return rt.ClipboardSetText(d.ctx, string(pem.EncodeToMemory(&pem.Block{Type: "PQ IDENTITY", Bytes: c.Bundle})))
 	})
 }
 func (d *Desktop) Export(contact, id string, copyText bool) error {
@@ -114,12 +141,46 @@ func (d *Desktop) Export(contact, id string, copyText bool) error {
 }
 
 func (d *Desktop) Pick() error {
-	paths, err := rt.OpenMultipleFilesDialog(d.ctx, rt.OpenDialogOptions{Title: "Import messages, identities or draft attachments"})
+	paths, err := d.pickFiles(d.ctx, rt.OpenDialogOptions{Title: "Import messages, identities or draft attachments"})
 	if err != nil {
 		return err
 	}
 	d.importPaths(paths)
 	return nil
+}
+
+func (d *Desktop) AttachFiles(contact string) (string, error) {
+	paths, err := d.pickFiles(d.ctx, rt.OpenDialogOptions{Title: "Choose files for one message"})
+	if err != nil || len(paths) == 0 {
+		return "", err
+	}
+	var report string
+	err = d.with(func(c *chat.Chat) error {
+		if d.active != contact || contact == "" {
+			return errors.New("select the intended conversation and try again")
+		}
+		report = attachFiles(c, contact, paths)
+		return nil
+	})
+	return report, err
+}
+
+func attachFiles(c *chat.Chat, contact string, paths []string) string {
+	var failed []string
+	added := 0
+	for _, path := range paths {
+		f, info, err := openRegularFile(path)
+		if err == nil {
+			err = c.Attach(contact, filepath.Base(path), f, info.Size())
+			f.Close()
+		}
+		if err != nil {
+			failed = append(failed, filepath.Base(path)+": "+err.Error())
+		} else {
+			added++
+		}
+	}
+	return strings.Join(append([]string{fmt.Sprintf("Attached %d of %d", added, len(paths))}, failed...), " · ")
 }
 func (d *Desktop) importPaths(paths []string) {
 	if len(paths) == 0 {
@@ -144,20 +205,29 @@ func (d *Desktop) importBatch(paths []string) []string {
 	}
 	return reports
 }
-func (d *Desktop) importPath(c *chat.Chat, path string) (string, error) {
+func openRegularFile(path string) (*os.File, os.FileInfo, error) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return "", errors.New("choose a regular file")
+		return nil, nil, errors.New("choose a regular file")
 	}
 	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		f.Close()
+		return nil, nil, errors.New("file changed before import")
+	}
+	return f, opened, nil
+}
+
+func (d *Desktop) importPath(c *chat.Chat, path string) (string, error) {
+	f, info, err := openRegularFile(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !os.SameFile(info, opened) {
-		return "", errors.New("file changed before import")
-	}
 	var head [64]byte
 	n, err := f.ReadAt(head[:], 0)
 	if err != nil && err != io.EOF {

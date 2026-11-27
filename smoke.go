@@ -32,6 +32,27 @@ func init() {
 		d.dataRoot = filepath.Join(root, "profile")
 		d.path = filepath.Join(d.dataRoot, "vault")
 		d.exchangeDir = filepath.Join(root, "exchange")
+		chosen := filepath.Join(root, "chosen folder")
+		if err := os.Mkdir(chosen, 0700); err != nil {
+			panic(err)
+		}
+		picks := 0
+		d.pickFolder = func(context.Context, rt.OpenDialogOptions) (string, error) {
+			picks++
+			if picks == 1 {
+				return "", nil
+			}
+			return chosen, nil
+		}
+		var inputFiles []string
+		for _, name := range []string{"first.pqmsg", "second.pqmsg"} {
+			path := filepath.Join(root, name)
+			if err := os.WriteFile(path, []byte(name), 0600); err != nil {
+				panic(err)
+			}
+			inputFiles = append(inputFiles, path)
+		}
+		d.pickFiles = func(context.Context, rt.OpenDialogOptions) ([]string, error) { return inputFiles, nil }
 		peer := &Desktop{path: filepath.Join(root, "peer")}
 		if err := peer.Open("Smoke peer", "smoke password", "smoke password", true); err != nil {
 			panic(err)
@@ -46,11 +67,11 @@ func init() {
 				passed = len(data) == 1 && data[0] == "ok"
 				if passed {
 					err := d.with(func(c *chat.Chat) error {
-						entries, err := os.ReadDir(d.exchangeDir)
+						entries, err := os.ReadDir(chosen)
 						if err != nil || len(entries) != 1 {
 							return fmt.Errorf("expected one identity file in the exchange folder")
 						}
-						bundle, err := os.ReadFile(filepath.Join(d.exchangeDir, entries[0].Name()))
+						bundle, err := os.ReadFile(filepath.Join(chosen, entries[0].Name()))
 						if err != nil || !bytes.Equal(bundle, c.Bundle) {
 							return fmt.Errorf("public identity export differs from signed bundle")
 						}

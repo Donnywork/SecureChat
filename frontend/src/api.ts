@@ -71,8 +71,10 @@ interface API {
   Backup(password: string, s: Selection): Promise<void>;
   ReviewRestore(password: string): Promise<Summary>;
   FinishRestore(accept: boolean): Promise<void>;
-  Identity(copy: boolean): Promise<void>;
-  ExportIdentity(): Promise<string>;
+  CopyIdentity(): Promise<void>;
+  ChooseIdentityFolder(): Promise<string>;
+  ExportIdentity(location: "exports" | "downloads" | "chosen"): Promise<string>;
+  AttachFiles(contact: string): Promise<string>;
   Export(contact: string, id: string, copy: boolean): Promise<void>;
   Pick(): Promise<void>;
   Paste(text: string): Promise<string>;

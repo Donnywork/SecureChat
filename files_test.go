@@ -124,10 +124,11 @@ func TestMixedFileDrop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := []struct {
+	type attachment struct {
 		name string
 		data []byte
-	}{
+	}
+	files := []attachment{
 		{"empty", nil},
 		{"notes.txt", []byte("hello\r\n")},
 		{"image.png", picture.Bytes()},
@@ -151,6 +152,21 @@ func TestMixedFileDrop(t *testing.T) {
 		if err != nil || len(m) != 1 || m[0].Text != sender.Self.Name {
 			t.Fatal("incorrect conversation", err)
 		}
+	}
+	// An explicit Attach selection can also carry complete encrypted envelopes.
+	// Their original bytes must arrive as two attachments in the same reply.
+	var selected []string
+	for i, original := range []string{first, other} {
+		data, err := os.ReadFile(original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := []string{"one.pqmsg", "two.pqmsg"}[i]
+		selected = append(selected, write(name, data))
+		files = append(files, attachment{name, data})
+	}
+	if result := attachFiles(bob, alice.Self.ID, selected); result != "Attached 2 of 2" {
+		t.Fatal(result)
 	}
 	id, err := bob.Prepare(alice.Self.ID)
 	if err != nil {

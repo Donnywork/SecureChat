@@ -16,19 +16,22 @@ import (
 )
 
 type Desktop struct {
-	mu          sync.Mutex
-	ctx         context.Context
-	path        string
-	dataRoot    string // Exclude all profiles from user-selected export destinations.
-	exchangeDir string // Shared destination for explicitly exported public identities.
-	session     *chat.Chat
-	active      string
-	last        time.Time
-	minutes     int
-	pending     map[string]approval
-	staging     string
-	jobMu       sync.Mutex
-	cancel      context.CancelFunc
+	mu             sync.Mutex
+	ctx            context.Context
+	path           string
+	dataRoot       string // Exclude all profiles from user-selected export destinations.
+	exchangeDir    string // Shared destination for explicitly exported public identities.
+	identityFolder string // Last folder the user selected in the native folder chooser.
+	pickFolder     func(context.Context, rt.OpenDialogOptions) (string, error)
+	pickFiles      func(context.Context, rt.OpenDialogOptions) ([]string, error)
+	session        *chat.Chat
+	active         string
+	last           time.Time
+	minutes        int
+	pending        map[string]approval
+	staging        string
+	jobMu          sync.Mutex
+	cancel         context.CancelFunc
 }
 type approval struct {
 	Candidate chat.Contact `json:"candidate"`
@@ -85,6 +88,7 @@ func (d *Desktop) closeSession() {
 		d.session = nil
 	}
 	d.active = ""
+	d.identityFolder = ""
 	d.pending = nil
 	if d.staging != "" {
 		os.RemoveAll(d.staging)

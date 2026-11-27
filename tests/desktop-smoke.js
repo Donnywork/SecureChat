@@ -42,17 +42,15 @@ async function desktopSmoke(identity) {
     refresh();
     await until(() => has("Start a conversation"), "open vault");
     button("My identity").click();
-    await until(() => button("Export identity"), "identity export button");
-    button("Export identity").click();
-    await until(() => document.querySelector(".identity-path code")?.textContent.endsWith(".pqidentity"), "public identity file path");
+    await until(() => button("Browse…"), "identity folder picker");
+    button("Browse…").click();
+    await until(() => has("No folder selected"), "cancelled folder choice");
+    button("Browse…").click();
+    await until(() => document.querySelector(".chosen-folder")?.textContent.endsWith("chosen folder"), "chosen identity folder");
+    button("Save identity file").click();
+    await until(() => document.querySelector(".identity-result code")?.textContent.endsWith(".pqidentity"), "saved identity file path");
     document.querySelector("details summary").click();
     await until(() => has("Signing fingerprint") && has("Encryption fingerprint"), "both public fingerprints");
-    // Wails reports a dismissed native chooser as a rejected Error object.
-    const originalIdentity = api.Identity;
-    api.Identity = async () => { throw new Error("cancelled"); };
-    await exportWith("Save as…");
-    if (has("cancelled") || has("Public identity saved")) throw Error("Cancelled Save as reported a result");
-    api.Identity = originalIdentity;
     button("Close").click();
     await api.Lock();
     await until(() => has("Welcome back"), "locked vault");
@@ -67,6 +65,8 @@ async function desktopSmoke(identity) {
     await api.Text(approval.candidate.id, "saved short draft");
     refresh();
     await until(() => editor()?.value === "saved short draft", "saved draft");
+    button("Attach files…").click();
+    await until(() => has("2 files in this message") && has("first.pqmsg") && has("second.pqmsg"), "two files in one draft");
 
     // Observe the export boundary without opening a file dialog or writing to the user's clipboard.
     const exports = [];

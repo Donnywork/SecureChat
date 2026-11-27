@@ -15,7 +15,12 @@ changes = {
     'darwin/WailsContext.m': [
         ('WKWebViewConfiguration *config = [WKWebViewConfiguration new];',
          'WKWebViewConfiguration *config = [WKWebViewConfiguration new];\n'
-         '    config.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];')],
+         '    config.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];'),
+        ('if ( returnCode != NSModalResponseOK) {\n            processOpenFileDialogResponse("[]");',
+         'if ( returnCode != NSModalResponseOK) {\n            processOpenFileDialogResponse(returnCode == NSModalResponseCancel ? "[]" : "");')],
+    'darwin/dialog.go': [
+        ('result := <-openFileDialogResponse',
+         'result := <-openFileDialogResponse\n\tif result == "" { return nil, fmt.Errorf("macOS could not open the file chooser") }')],
     'darwin/WailsWebView.m': [
         ('const char *fs_path = [url fileSystemRepresentation];',
          'if (![url isFileURL] || [[url path] containsString:@"\\n"]) continue;\n'
