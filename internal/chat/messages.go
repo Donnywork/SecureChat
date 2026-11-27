@@ -94,19 +94,17 @@ func (c *Chat) Attach(id, name string, src io.Reader, size int64) error {
 	d.Prepared = ""
 	return c.saveDraft(id, d)
 }
-func (c *Chat) RemoveFile(id, blob string) error {
+func (c *Chat) RemoveFile(id string, index int, blob string) error {
 	d, err := c.Draft(id)
 	if err != nil {
 		return err
 	}
-	for i, f := range d.Files {
-		if f.Blob == blob {
-			d.Files = append(d.Files[:i], d.Files[i+1:]...)
-			d.Prepared = ""
-			return c.saveDraft(id, d)
-		}
+	if index < 0 || index >= len(d.Files) || d.Files[index].Blob != blob {
+		return errors.New("attachment changed, try again")
 	}
-	return errors.New("attachment unavailable")
+	d.Files = append(d.Files[:index], d.Files[index+1:]...)
+	d.Prepared = ""
+	return c.saveDraft(id, d)
 }
 func (c *Chat) Messages(id string) ([]Message, error) {
 	rows, err := c.Vault.DB.Query("SELECT body FROM messages WHERE contact=? ORDER BY created,sender,id", id)
@@ -257,6 +255,7 @@ func (c *Chat) Receive(env []byte) (Result, error) {
 	if known.Trust == "Key changed" {
 		return result, errors.New("review contact fingerprints first")
 	}
+	result.Candidate = known
 	sum := sha256.Sum256(raw)
 	created, err := time.Parse(time.RFC3339Nano, m.Created)
 	if err != nil {

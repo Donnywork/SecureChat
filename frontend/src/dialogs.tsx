@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button, Checkbox, FormControlLabel, TextField } from "@mui/material";
 import {
   api,
@@ -19,7 +19,7 @@ export function Fingerprints({ c }: { c: Contact }) {
     </dl>
   );
 }
-type Run = (fn: () => Promise<unknown>) => Promise<void>;
+type Run = (fn: () => Promise<unknown>, cancellable?: boolean) => Promise<void>;
 export function SummaryLine({ s }: { s: Summary }) {
   return (
     <p className="notice">
@@ -28,7 +28,17 @@ export function SummaryLine({ s }: { s: Summary }) {
     </p>
   );
 }
-export function Backup({ v, run }: { v: View; run: Run }) {
+export function Backup({
+  v,
+  run,
+  busy,
+  contactLabel,
+}: {
+  v: View;
+  run: Run;
+  busy: boolean;
+  contactLabel: (c: Contact) => string;
+}) {
   const [s, set] = useState<Selection>({
     contacts: true,
     all: true,
@@ -37,9 +47,11 @@ export function Backup({ v, run }: { v: View; run: Run }) {
     settings: true,
     conversations: [],
   });
-  const [summary, show] = useState<Summary>();
+  const [review, show] = useState<{ selection: Selection; summary: Summary }>();
+  const revision = useRef(0);
   const [pass, password] = useState("");
   const change = (next: Selection) => {
+    revision.current++;
     show(undefined);
     set(next);
   };
@@ -49,58 +61,70 @@ export function Backup({ v, run }: { v: View; run: Run }) {
         Your identity and private keys are included. Each selected conversation
         includes its contact and historical keys.
       </p>
-      <div className="checks">
-        {(
-          ["contacts", "all", "attachments", "drafts", "settings"] as const
-        ).map((k) => (
-          <FormControlLabel
-            key={k}
-            control={
-              <Checkbox
-                checked={s[k]}
-                onChange={(e) => change({ ...s, [k]: e.target.checked })}
-              />
-            }
-            label={
-              k === "all"
-                ? "All conversations"
-                : k[0].toUpperCase() + k.slice(1)
-            }
-          />
-        ))}
-      </div>
-      {!s.all &&
-        v.contacts.map((c) => (
-          <FormControlLabel
-            key={c.id}
-            label={c.name}
-            control={
-              <Checkbox
-                checked={s.conversations.includes(c.id)}
-                onChange={(e) =>
-                  change({
-                    ...s,
-                    conversations: e.target.checked
-                      ? [...s.conversations, c.id]
-                      : s.conversations.filter((x) => x !== c.id),
-                  })
-                }
-              />
-            }
-          />
-        ))}
+      <fieldset disabled={busy} className="backup-options">
+        <legend>Include in backup</legend>
+        <div className="checks">
+          {(
+            ["contacts", "all", "attachments", "drafts", "settings"] as const
+          ).map((k) => (
+            <FormControlLabel
+              key={k}
+              control={
+                <Checkbox
+                  checked={s[k]}
+                  onChange={(e) => change({ ...s, [k]: e.target.checked })}
+                />
+              }
+              label={
+                k === "all"
+                  ? "All conversations"
+                  : k[0].toUpperCase() + k.slice(1)
+              }
+            />
+          ))}
+        </div>
+        {!s.all &&
+          v.contacts.map((c) => (
+            <FormControlLabel
+              key={c.id}
+              label={contactLabel(c)}
+              control={
+                <Checkbox
+                  checked={s.conversations.includes(c.id)}
+                  onChange={(e) =>
+                    change({
+                      ...s,
+                      conversations: e.target.checked
+                        ? [...s.conversations, c.id]
+                        : s.conversations.filter((x) => x !== c.id),
+                    })
+                  }
+                />
+              }
+            />
+          ))}
+      </fieldset>
       {!s.attachments && (
         <p>
           Omitted attachments and their complete message envelopes cannot be
           exported from this backup.
         </p>
       )}
-      <Button onClick={() => run(async () => show(await api.Estimate(s)))}>
+      <Button
+        disabled={busy}
+        onClick={() =>
+          run(async () => {
+            const requested = revision.current;
+            const summary = await api.Estimate(s);
+            if (requested === revision.current) show({ selection: s, summary });
+          })
+        }
+      >
         Review selection
       </Button>
-      {summary && (
+      {review && (
         <>
-          <SummaryLine s={summary} />
+          <SummaryLine s={review.summary} />
           <TextField
             fullWidth
             type="password"
@@ -110,26 +134,30 @@ export function Backup({ v, run }: { v: View; run: Run }) {
           />
           <Button
             variant="contained"
+            disabled={busy || !pass}
             onClick={() =>
               run(async () => {
                 try {
-                  await api.Backup(pass, s);
+                  await api.Backup(pass, review.selection);
                 } finally {
                   password("");
                 }
-              })
+              }, true)
             }
           >
             Export encrypted backup
           </Button>
         </>
       )}
+      <RestoreHelp />
     </section>
   );
 }
 
 export function Settings({ v, run }: { v: View; run: Run }) {
-  const [mins, set] = useState(v.minutes);
+  const [mins, set] = useState(String(v.minutes)),
+    [saved, setSaved] = useState("");
+  const validMinutes = /^\d+$/.test(mins) && Number(mins) <= 240;
   const [old, setOld] = useState(""),
     [next, setNext] = useState(""),
     [confirm, setConfirm] = useState("");
@@ -152,11 +180,23 @@ export function Settings({ v, run }: { v: View; run: Run }) {
         <TextField
           type="number"
           label="Auto-lock after minutes"
-          helperText="Use 0 to disable the timer"
+          helperText="0–240 minutes. Use 0 to disable auto-lock."
+          slotProps={{ htmlInput: { min: 0, max: 240, step: 1 } }}
           value={mins}
-          onChange={(e) => set(Number(e.target.value))}
+          onChange={(e) => {
+            set(e.target.value);
+            setSaved("");
+          }}
         />
-        <Button onClick={() => run(() => api.Settings(mins, v.theme))}>
+        <Button
+          disabled={!validMinutes}
+          onClick={() =>
+            run(async () => {
+              await api.Settings(Number(mins), v.theme);
+              setSaved("Auto-lock setting saved.");
+            })
+          }
+        >
           Save timer
         </Button>
       </div>
@@ -171,6 +211,7 @@ export function Settings({ v, run }: { v: View; run: Run }) {
             setOld("");
             setNext("");
             setConfirm("");
+            setSaved("Master password changed.");
           });
         }}
       >
@@ -185,13 +226,37 @@ export function Settings({ v, run }: { v: View; run: Run }) {
             label={String(label)}
             type="password"
             autoComplete="off"
+            helperText={
+              label === "New password"
+                ? "Use at least 10 characters."
+                : undefined
+            }
             value={String(value)}
             onChange={(e) => (setter as (s: string) => void)(e.target.value)}
           />
         ))}
-        <Button type="submit">Change password</Button>
+        <Button
+          type="submit"
+          disabled={!old || next.length < 10 || next !== confirm}
+        >
+          Change password
+        </Button>
       </form>
+      <p role="status">{saved}</p>
     </section>
+  );
+}
+
+function RestoreHelp() {
+  return (
+    <details className="verify-identity">
+      <summary>Restore into a fresh profile</summary>
+      <p>
+        Launch this app again with <code>--profile recovered</code> using an
+        unused profile name. Choose <b>Restore a backup</b> on the setup screen.
+        Use the backup password to unlock the restored vault.
+      </p>
+    </details>
   );
 }
 
@@ -264,6 +329,9 @@ export function Gate({ v, run }: { v: View; run: Run }) {
             )}
             <TextField
               label={restore ? "Backup password" : "Master password"}
+              helperText={
+                create && !restore ? "Use at least 10 characters." : undefined
+              }
               type="password"
               required
               value={pass}
@@ -278,7 +346,15 @@ export function Gate({ v, run }: { v: View; run: Run }) {
                 onChange={(e) => setConfirm(e.target.value)}
               />
             )}
-            <Button variant="contained" type="submit">
+            <Button
+              variant="contained"
+              type="submit"
+              disabled={
+                create &&
+                !restore &&
+                (pass.length < 10 || pass !== confirm || !name.trim())
+              }
+            >
               {restore
                 ? "Select backup and review"
                 : create
@@ -301,6 +377,7 @@ export function Gate({ v, run }: { v: View; run: Run }) {
             {restore ? "Back to setup" : "Restore a backup"}
           </Button>
         )}
+        {!create && <RestoreHelp />}
       </div>
     </main>
   );

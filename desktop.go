@@ -28,7 +28,7 @@ type Desktop struct {
 	active         string
 	last           time.Time
 	minutes        int
-	pending        map[string]approval
+	pending        []approval
 	staging        string
 	jobMu          sync.Mutex
 	cancel         context.CancelFunc
@@ -147,7 +147,7 @@ func (d *Desktop) Open(name, password, confirm string, create bool) error {
 	}
 	d.session = c
 	d.last = time.Now()
-	d.pending = map[string]approval{}
+	d.pending = nil
 	return nil
 }
 func (d *Desktop) State() (View, error) {
@@ -197,8 +197,8 @@ func (d *Desktop) Select(id string) error {
 func (d *Desktop) Text(id, text string) error {
 	return d.with(func(c *chat.Chat) error { return c.SetText(id, text) })
 }
-func (d *Desktop) Remove(id, blob string) error {
-	return d.with(func(c *chat.Chat) error { return c.RemoveFile(id, blob) })
+func (d *Desktop) Remove(id string, index int, blob string) error {
+	return d.with(func(c *chat.Chat) error { return c.RemoveFile(id, index, blob) })
 }
 func (d *Desktop) Trust(id, state, sign, kem string) error {
 	return d.with(func(c *chat.Chat) error { return c.Trust(id, state, sign, kem) })

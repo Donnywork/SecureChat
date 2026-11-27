@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	rt "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -168,7 +169,11 @@ func (d *Desktop) AttachFiles(contact string) (string, error) {
 func attachFiles(c *chat.Chat, contact string, paths []string) string {
 	var failed []string
 	added := 0
-	for _, path := range paths {
+	for i, path := range paths {
+		if i >= 64 {
+			failed = append(failed, "One message can contain up to 64 attachments")
+			break
+		}
 		f, info, err := openRegularFile(path)
 		if err == nil {
 			err = c.Attach(contact, filepath.Base(path), f, info.Size())
@@ -186,7 +191,13 @@ func (d *Desktop) importPaths(paths []string) {
 	if len(paths) == 0 {
 		return
 	}
-	rt.EventsEmit(d.ctx, "imports", strings.Join(d.importBatch(paths), " · "))
+	results := d.importBatch(paths)
+	for i := range results {
+		if i < 128 {
+			results[i] = filepath.Base(paths[i]) + " — " + results[i]
+		}
+	}
+	rt.EventsEmit(d.ctx, "imports", strings.Join(results, "\n"))
 }
 
 func (d *Desktop) importBatch(paths []string) []string {
@@ -289,7 +300,7 @@ func (d *Desktop) exchange(c *chat.Chat, data []byte) (string, error) {
 			return "", err
 		}
 		if r.Status != "Approval required" {
-			return r.Status, nil
+			return r.Status + " · " + r.Candidate.Name, nil
 		}
 		if len(d.pending) >= 8 {
 			return "", errors.New("review pending identities before importing more")
@@ -310,16 +321,17 @@ func (d *Desktop) exchange(c *chat.Chat, data []byte) (string, error) {
 		return "", errors.New("review pending identities before importing more")
 	}
 	id := vault.RandomID()
-	d.pending[id] = approval{who, id, bundle, blob}
+	d.pending = append(d.pending, approval{who, id, bundle, blob})
 	return "Approval required", nil
 }
 func (d *Desktop) Decide(id string, accept bool) error {
 	return d.with(func(c *chat.Chat) error {
-		p, ok := d.pending[id]
-		if !ok {
+		index := slices.IndexFunc(d.pending, func(p approval) bool { return p.Token == id })
+		if index < 0 {
 			return errors.New("approval expired")
 		}
-		delete(d.pending, id)
+		p := d.pending[index]
+		d.pending = slices.Delete(d.pending, index, index+1)
 		if p.blob != "" {
 			defer os.Remove(filepath.Join(c.Vault.Dir, "files", p.blob))
 		}

@@ -62,7 +62,7 @@ interface API {
   Activity(): Promise<void>;
   Select(id: string): Promise<void>;
   Text(id: string, text: string): Promise<void>;
-  Remove(id: string, blob: string): Promise<void>;
+  Remove(id: string, index: number, blob: string): Promise<void>;
   Trust(id: string, state: string, sign: string, kem: string): Promise<void>;
   Password(old: string, next: string, confirm: string): Promise<void>;
   Settings(minutes: number, theme: string): Promise<void>;

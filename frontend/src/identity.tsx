@@ -18,7 +18,10 @@ export function IdentityPanel({ self }: { self: Contact }) {
     try {
       report(await action());
     } catch (err) {
-      report({ text: err instanceof Error ? err.message : String(err), error: true });
+      report({
+        text: err instanceof Error ? err.message : String(err),
+        error: true,
+      });
     } finally {
       setBusy(false);
     }
@@ -34,42 +37,89 @@ export function IdentityPanel({ self }: { self: Contact }) {
     });
   }
 
-  return <section className="identity-panel">
-    <div className="identity-person">
-      <span className="identity-monogram" aria-hidden="true">{Array.from(self.name)[0]}</span>
-      <div><h2>{self.name}</h2><p>Share this identity so a contact can message you.</p></div>
-    </div>
-    <fieldset className="destination" disabled={busy}>
-      <legend>Save location</legend>
-      <div className="folder-controls">
-        <select aria-label="Save location" value={location} onChange={e => {
-          select(e.target.value as Destination);
-          report(undefined);
-        }}>
-          <option value="exports">Secure Chat Exports (home folder)</option>
-          <option value="downloads">Downloads (home folder)</option>
-          {folder && <option value="chosen">{folder}</option>}
-        </select>
-        <Button variant="outlined" onClick={browse}>Browse…</Button>
+  return (
+    <section className="identity-panel">
+      <div className="identity-person">
+        <span className="identity-monogram" aria-hidden="true">
+          {Array.from(self.name)[0]}
+        </span>
+        <div>
+          <h2>{self.name}</h2>
+          <p>Share this identity so a contact can message you.</p>
+        </div>
       </div>
-      {location === "chosen" && <p className="chosen-folder">{folder}</p>}
-    </fieldset>
-    <div className="identity-actions">
-      <Button disabled={busy} variant="contained" onClick={() => void act(async () => ({
-        text: "Public identity saved", path: await api.ExportIdentity(location),
-      }))}>Save identity file</Button>
-      <Button disabled={busy} onClick={() => void act(async () => {
-        await api.CopyIdentity();
-        return { text: "Public identity copied. Your contact can paste it into Import." };
-      })}>Copy as text</Button>
-    </div>
-    {feedback && <div className="identity-result" data-error={feedback.error || undefined} role={feedback.error ? "alert" : "status"}>
-      <strong>{feedback.text}</strong>
-      {feedback.path && <><code>{feedback.path}</code><span>Give this .pqidentity file to your contact.</span></>}
-    </div>}
-    <details className="verify-identity"><summary>Compare public key fingerprints</summary>
-      <p>Compare both values with your contact over a separate channel. They verify your signatures with the first key and encrypt messages to you with the second.</p>
-      <Fingerprints c={self} />
-    </details>
-  </section>;
+      <fieldset className="destination" disabled={busy}>
+        <legend>Save location</legend>
+        <div className="folder-controls">
+          <select
+            aria-label="Save location"
+            value={location}
+            onChange={(e) => {
+              select(e.target.value as Destination);
+              report(undefined);
+            }}
+          >
+            <option value="exports">Secure Chat Exports (home folder)</option>
+            <option value="downloads">Downloads (home folder)</option>
+            {folder && <option value="chosen">{folder}</option>}
+          </select>
+          <Button variant="outlined" onClick={browse}>
+            Browse…
+          </Button>
+        </div>
+        {location === "chosen" && <p className="chosen-folder">{folder}</p>}
+      </fieldset>
+      <div className="identity-actions">
+        <Button
+          disabled={busy}
+          variant="contained"
+          onClick={() =>
+            void act(async () => ({
+              text: "Public identity saved",
+              path: await api.ExportIdentity(location),
+            }))
+          }
+        >
+          Save identity file
+        </Button>
+        <Button
+          disabled={busy}
+          onClick={() =>
+            void act(async () => {
+              await api.CopyIdentity();
+              return {
+                text: "Public identity copied. Your contact can paste it into Import.",
+              };
+            })
+          }
+        >
+          Copy as text
+        </Button>
+      </div>
+      {feedback && (
+        <div
+          className="identity-result"
+          data-error={feedback.error || undefined}
+          role={feedback.error ? "alert" : "status"}
+        >
+          <strong>{feedback.text}</strong>
+          {feedback.path && (
+            <>
+              <code>{feedback.path}</code>
+              <span>Give this .pqidentity file to your contact.</span>
+            </>
+          )}
+        </div>
+      )}
+      <details className="verify-identity">
+        <summary>Compare public key fingerprints</summary>
+        <p>
+          Compare both values with your contact over a separate channel. They
+          verify your signatures with the first key and encrypt messages to you
+          with the second.
+        </p>
+        <Fingerprints c={self} />
+      </details>
+    </section>
+  );
 }

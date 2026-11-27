@@ -79,7 +79,7 @@ func TestMixedFileDrop(t *testing.T) {
 		people = append(people, c)
 	}
 	alice, bob, carol := people[0], people[1], people[2]
-	d := Desktop{session: bob, active: alice.Self.ID, pending: map[string]approval{}}
+	d := Desktop{session: bob, active: alice.Self.ID}
 	dir := t.TempDir()
 	write := func(name string, data []byte) string {
 		t.Helper()
@@ -140,7 +140,7 @@ func TestMixedFileDrop(t *testing.T) {
 		paths = append(paths, write(f.name, f.data))
 	}
 	report := d.importBatch(paths)
-	want := []string{"Imported", "invalid identity or encrypted message", "Imported", "Duplicate", "Approval required"}
+	want := []string{"Imported · Alice", "invalid identity or encrypted message", "Imported · Carol", "Duplicate · Alice", "Approval required"}
 	for range files {
 		want = append(want, "Attached to draft")
 	}

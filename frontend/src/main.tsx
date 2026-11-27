@@ -14,6 +14,7 @@ import {
   Snackbar,
   TextField,
   ThemeProvider,
+  useMediaQuery,
 } from "@mui/material";
 import Markdown from "react-markdown";
 import "@fontsource-variable/dm-sans/wght.css";
@@ -38,7 +39,12 @@ function App() {
   const [v, set] = useState<View>();
   const [panel, open] = useState<Panel>("");
   const [notice, tell] = useState("");
+  const [failure, setFailure] = useState("");
+  const [importReport, setImportReport] = useState("");
+  const [draftError, setDraftError] = useState("");
+  const [atBottom, setAtBottom] = useState(true);
   const [busy, work] = useState(false);
+  const [cancellable, setCancellable] = useState(false);
   const [progress, count] = useState(0);
   const [search, filter] = useState("");
   const [paste, typePaste] = useState("");
@@ -47,6 +53,8 @@ function App() {
   const [preview, image] = useState("");
   const [saveFile, confirmSave] = useState("");
   const revision = useRef(0),
+    running = useRef(false),
+    follow = useRef(true),
     pendingSave = useRef<Promise<string | null>>(Promise.resolve(null)),
     dirty = useRef(false),
     scope = useRef(""),
@@ -77,24 +85,35 @@ function App() {
     image("");
     confirmSave("");
     tell("");
+    setFailure("");
+    setImportReport("");
+    setDraftError("");
     anchor.current = undefined;
     void refresh().catch((e) => tell(String(e)));
   };
-  const run = async (fn: (saveError: string | null) => Promise<unknown>) => {
+  const run = async (
+    fn: (saveError: string | null) => Promise<unknown>,
+    canCancel = false,
+  ) => {
+    if (running.current) return;
+    running.current = true;
+    setFailure("");
     work(true);
+    setCancellable(canCancel);
     count(0);
     try {
       const saveError = await pendingSave.current;
       await fn(saveError);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      if (message !== "cancelled") tell(message);
+      if (message !== "cancelled") setFailure(message);
     } finally {
       try {
         await refresh();
       } catch (e) {
-        tell(String(e));
+        setFailure(String(e));
       }
+      running.current = false;
       work(false);
     }
   };
@@ -103,7 +122,10 @@ function App() {
     const off = [
       window.runtime.EventsOn("locked", clear),
       window.runtime.EventsOn("imports", (s: string) => {
-        tell(s);
+        if (s) {
+          setImportReport(s);
+          tell("Import complete. View results in Import.");
+        }
         void refresh().catch((e) => tell(String(e)));
       }),
       window.runtime.EventsOn("progress", count),
@@ -128,6 +150,8 @@ function App() {
     const el = timeline.current;
     if (!el) return;
     const top = el.getBoundingClientRect().top;
+    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 12;
+    setAtBottom(follow.current);
     const first = Array.from(
       el.querySelectorAll<HTMLElement>("[data-msg]"),
     ).find((m) => m.getBoundingClientRect().bottom > top);
@@ -140,7 +164,7 @@ function App() {
   useLayoutEffect(() => {
     const el = timeline.current;
     if (!el || !v) return;
-    if (lastActive.current !== v.active) {
+    if (lastActive.current !== v.active || follow.current) {
       el.scrollTop = el.scrollHeight;
       lastActive.current = v.active;
       remember();
@@ -156,13 +180,18 @@ function App() {
           a.top;
     }
   }, [v]);
+  const prefersDark = useMediaQuery("(prefers-color-scheme: dark)");
+  const mode = v?.phase === "open" ? v.theme : prefersDark ? "dark" : "light";
   const theme = useMemo(
     () =>
       createTheme({
         palette: {
-          mode: v?.theme || "light",
-          primary: { main: v?.theme === "dark" ? "#91d8ca" : "#086555" },
-          background: v?.theme === "dark" ? { default: "#151c1c", paper: "#202929" } : { default: "#fafbf9", paper: "#ffffff" },
+          mode,
+          primary: { main: mode === "dark" ? "#91d8ca" : "#086555" },
+          background:
+            mode === "dark"
+              ? { default: "#151c1c", paper: "#202929" }
+              : { default: "#fafbf9", paper: "#ffffff" },
         },
         typography: {
           fontFamily: '"DM Sans Variable",system-ui,sans-serif',
@@ -174,13 +203,17 @@ function App() {
           MuiDialog: { styleOverrides: { paper: { borderRadius: 18 } } },
         },
       }),
-    [v?.theme],
+    [mode],
   );
   const current = v?.contacts?.find((c) => c.id === v.active);
   const choose = (id: string) =>
-    run(async () => {
-      dirty.current = false;
+    run(async (saveError) => {
+      if (dirty.current && saveError)
+        throw new Error(
+          "Correct or discard the unsaved edit before switching conversations.",
+        );
       await api.Select(id);
+      dirty.current = false;
       open("");
       inspect(undefined);
     });
@@ -189,16 +222,18 @@ function App() {
     type(s);
     dirty.current = true;
     const id = v.active;
-    pendingSave.current = pendingSave.current.then(async () => {
+    const save: Promise<string | null> = pendingSave.current.then(async () => {
       try {
         await api.Text(id, s);
+        if (save === pendingSave.current) setDraftError("");
         return null;
       } catch (e) {
-        const error = String(e);
-        tell(error);
+        const error = e instanceof Error ? e.message : String(e);
+        if (save === pendingSave.current) setDraftError(error);
         return error;
       }
     });
+    pendingSave.current = save;
   };
   const send = (copy: boolean, id = "") => {
     if (!v) return;
@@ -207,7 +242,8 @@ function App() {
     void run(async (saveError) => {
       if (exportingEdit && saveError !== null) throw saveError;
       await api.Export(v.active, id, copy);
-      if (pendingSave.current === save && saveError === null) dirty.current = false;
+      if (pendingSave.current === save && saveError === null)
+        dirty.current = false;
       tell(copy ? "Encrypted message copied" : "Encrypted message exported");
     });
   };
@@ -215,10 +251,37 @@ function App() {
     open("");
     inspect(undefined);
     typePaste("");
+    setFailure("");
   };
   const candidate = v?.approvals?.[0];
   const contacts = v?.contacts || [];
   const msgs = v?.messages || [];
+  const contactLabel = (c: Contact) =>
+    contacts.some((other) => other.id !== c.id && other.name === c.name)
+      ? `${c.name} · ${c.id.slice(-8)}`
+      : c.name;
+  const cannotSend =
+    current?.trust === "Blocked" || current?.trust === "Key changed";
+  const omitted = v?.draft?.files?.some((f) => !f.blob);
+  const inDialog = !!(panel || candidate || contact || preview || saveFile);
+  const feedback = (
+    <>
+      {failure && (
+        <Alert severity="error" onClose={() => setFailure("")}>
+          {failure}
+        </Alert>
+      )}
+      {busy && (
+        <div role="status" className="operation-status">
+          <LinearProgress />
+          {progress > 0 ? `${size(progress)} processed` : "Working…"}
+          {(cancellable || progress > 0) && (
+            <Button onClick={() => api.Cancel()}>Cancel operation</Button>
+          )}
+        </div>
+      )}
+    </>
+  );
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
@@ -244,7 +307,10 @@ function App() {
               />
               <div className="label">Conversations</div>
               <nav aria-label="Conversations">
-                {search && !contacts.some(c => c.name.toLowerCase().includes(search.toLowerCase())) && <p className="no-matches">No matching conversations</p>}
+                {search &&
+                  !contacts.some((c) =>
+                    c.name.toLowerCase().includes(search.toLowerCase()),
+                  ) && <p className="no-matches">No matching conversations</p>}
                 {contacts
                   .filter((c) =>
                     c.name.toLowerCase().includes(search.toLowerCase()),
@@ -257,7 +323,7 @@ function App() {
                       onClick={() => choose(c.id)}
                     >
                       <b className="avatar">{c.name.slice(0, 1)}</b>
-                      <span>{c.name}</span>
+                      <span>{contactLabel(c)}</span>
                       {c.new > 0 && <small>{c.new}</small>}
                     </button>
                   ))}
@@ -287,7 +353,9 @@ function App() {
                   <div className="label">
                     {current ? "Conversation" : "Workspace"}
                   </div>
-                  <h2>{current?.name || "Conversations"}</h2>
+                  <h2 title={current?.name}>
+                    {current ? contactLabel(current) : "Conversations"}
+                  </h2>
                 </div>
                 {current && (
                   <Chip
@@ -301,10 +369,15 @@ function App() {
               {!current ? (
                 <div className="empty">
                   <span className="brandmark">S</span>
-                  <h1>Start a conversation</h1>
+                  <h1>
+                    {contacts.length
+                      ? "Choose a conversation"
+                      : "Start a conversation"}
+                  </h1>
                   <p>
-                    Import a contact’s signed identity to exchange encrypted
-                    messages.
+                    {contacts.length
+                      ? "Select a contact in the sidebar to read or write messages."
+                      : "Import a contact’s signed identity to exchange encrypted messages."}
                   </p>
                   <Button variant="contained" onClick={() => open("Import")}>
                     Import an identity
@@ -331,7 +404,7 @@ function App() {
                             date !== localDate(msgs[i - 1].created)) && (
                             <div className="date">{date}</div>
                           )}
-                    <article className={mine ? "mine" : ""}>
+                          <article className={mine ? "mine" : ""}>
                             <div className="by">
                               {mine ? "You" : current.name} · {time(m.created)}
                             </div>
@@ -408,19 +481,49 @@ function App() {
                       );
                     })}
                   </div>
+                  {!atBottom && (
+                    <Button
+                      className="jump-latest"
+                      onClick={() => {
+                        if (timeline.current)
+                          timeline.current.scrollTop =
+                            timeline.current.scrollHeight;
+                      }}
+                    >
+                      Jump to latest
+                    </Button>
+                  )}
                   <div className="composer">
-                    {!!v.draft.files?.length && <div className="draft-files" aria-label="Attachments in this message">
-                      <strong>{v.draft.files.length} {v.draft.files.length === 1 ? "file" : "files"} in this message · {size(v.draft.files.reduce((n,f) => n + f.size, 0))}</strong>
-                      <div>{v.draft.files.map((f) => (
-                      <Chip
-                        key={f.blob}
-                        label={f.name}
-                        title={f.name}
-                        disabled={busy}
-                        onDelete={() => run(() => api.Remove(v.active, f.blob))}
-                      />
-                      ))}</div>
-                    </div>}
+                    {!!v.draft.files?.length && (
+                      <div
+                        className="draft-files"
+                        aria-label="Attachments in this message"
+                      >
+                        <strong>
+                          {v.draft.files.length}{" "}
+                          {v.draft.files.length === 1 ? "file" : "files"} in
+                          this message ·{" "}
+                          {size(v.draft.files.reduce((n, f) => n + f.size, 0))}
+                        </strong>
+                        <div>
+                          {v.draft.files.map((f, i) => (
+                            <Chip
+                              key={f.blob || i}
+                              label={
+                                f.blob
+                                  ? f.name
+                                  : `${f.name} · Omitted from backup`
+                              }
+                              title={f.name}
+                              disabled={busy}
+                              onDelete={() =>
+                                run(() => api.Remove(v.active, i, f.blob))
+                              }
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     <textarea
                       aria-label="Message"
                       placeholder={`Message ${current.name}…`}
@@ -428,20 +531,61 @@ function App() {
                       readOnly={busy}
                       onChange={(e) => edit(e.target.value)}
                     />
+                    {draftError && (
+                      <Alert
+                        severity="error"
+                        action={
+                          <Button
+                            disabled={busy}
+                            onClick={() =>
+                              run(async () => {
+                                dirty.current = false;
+                                pendingSave.current = Promise.resolve(null);
+                                setDraftError("");
+                              })
+                            }
+                          >
+                            Discard edit
+                          </Button>
+                        }
+                      >
+                        {draftError}. Edit the text to retry.
+                      </Alert>
+                    )}
+                    {cannotSend && (
+                      <p className="composer-note">
+                        Sending is unavailable while this contact is{" "}
+                        {current.trust.toLowerCase()}.
+                      </p>
+                    )}
+                    {omitted && (
+                      <p className="composer-note">
+                        Remove the omitted files, then attach originals if
+                        needed.
+                      </p>
+                    )}
                     <div className="row composer-actions">
-                      <Button disabled={busy} onClick={() => run(async () => {
-                        const result = await api.AttachFiles(v.active);
-                        if (result) tell(result);
-                      })}>
+                      <Button
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            const result = await api.AttachFiles(v.active);
+                            if (result) tell(result);
+                          })
+                        }
+                      >
                         Attach files…
                       </Button>
                       <span className="spacer" />
-                      <Button disabled={busy} onClick={() => send(true)}>
+                      <Button
+                        disabled={busy || cannotSend || omitted}
+                        onClick={() => send(true)}
+                      >
                         Copy armored
                       </Button>
                       <Button
                         variant="contained"
-                        disabled={busy}
+                        disabled={busy || cannotSend || omitted}
                         onClick={() => send(false)}
                       >
                         Encrypt &amp; export
@@ -451,16 +595,24 @@ function App() {
                 </>
               )}
             </main>
-            <Dialog open={!!panel} onClose={close} fullWidth maxWidth="sm" aria-labelledby="panel-title">
+            <Dialog
+              open={!!panel}
+              onClose={busy ? undefined : close}
+              fullWidth
+              maxWidth="sm"
+              aria-labelledby="panel-title"
+            >
               <DialogTitle id="panel-title">{panel}</DialogTitle>
               <DialogContent>
+                {panel && !contact && !candidate && feedback}
                 {panel === "My identity" ? (
                   <IdentityPanel self={v.self} />
                 ) : panel === "Import" ? (
                   <div className="fields">
                     <p>
-                      Select several .pqmsg or identity files at once, or drop them into the window.
-                      Each message goes to its sender’s conversation.
+                      Select several .pqmsg or identity files at once, or drop
+                      them into the window. Each message goes to its sender’s
+                      conversation.
                     </p>
                     <Button
                       variant="outlined"
@@ -487,6 +639,12 @@ function App() {
                     >
                       Import text
                     </Button>
+                    {importReport && (
+                      <div className="import-results">
+                        <h3>Last file import</h3>
+                        <pre>{importReport}</pre>
+                      </div>
+                    )}
                   </div>
                 ) : panel === "Contacts" ? (
                   <>
@@ -495,7 +653,7 @@ function App() {
                     </Button>
                     {contacts.map((c) => (
                       <div className="row contact" key={c.id}>
-                        <b>{c.name}</b>
+                        <b>{contactLabel(c)}</b>
                         <Chip
                           size="small"
                           label={c.trust}
@@ -509,17 +667,32 @@ function App() {
                 ) : panel === "Settings" ? (
                   <Settings v={v} run={run} />
                 ) : panel === "Backup" ? (
-                  <Backup v={v} run={run} />
+                  <Backup
+                    v={v}
+                    run={run}
+                    busy={busy}
+                    contactLabel={contactLabel}
+                  />
                 ) : null}
               </DialogContent>
               <DialogActions>
-                <Button onClick={close}>Close</Button>
+                <Button disabled={busy} onClick={close}>
+                  Close
+                </Button>
               </DialogActions>
             </Dialog>
             <Dialog open={!!contact} onClose={() => inspect(undefined)}>
               <DialogTitle>{contact?.name}</DialogTitle>
               {contact && (
                 <DialogContent>
+                  {!candidate && feedback}
+                  {contact.trust === "Key changed" && (
+                    <Alert severity="warning">
+                      A different key was presented. These are the previously
+                      accepted fingerprints. Mark verified only after confirming
+                      these retained keys with the contact.
+                    </Alert>
+                  )}
                   <p>
                     Compare both fingerprints over an independent channel before
                     verifying this contact.
@@ -550,10 +723,23 @@ function App() {
                 </DialogContent>
               )}
             </Dialog>
-            <Dialog open={!!candidate}>
-              <DialogTitle>Review incoming identity</DialogTitle>
+            <Dialog open={!!candidate} key={candidate?.token || "none"}>
+              <DialogTitle
+                tabIndex={-1}
+                ref={(el: HTMLHeadingElement | null) => {
+                  if (
+                    el &&
+                    candidate &&
+                    !el.parentElement?.contains(document.activeElement)
+                  )
+                    el.focus();
+                }}
+              >
+                Review incoming identity
+              </DialogTitle>
               {candidate && (
                 <DialogContent>
+                  {feedback}
                   <h2>{candidate.candidate.name}</h2>
                   <p>
                     The signature is valid. Confirm the fingerprints
@@ -561,6 +747,7 @@ function App() {
                   </p>
                   <Fingerprints c={candidate.candidate} />
                   <Button
+                    disabled={busy}
                     onClick={() =>
                       run(() => api.Decide(candidate.token, false))
                     }
@@ -568,6 +755,7 @@ function App() {
                     Decline
                   </Button>
                   <Button
+                    disabled={busy}
                     variant="contained"
                     onClick={() => run(() => api.Decide(candidate.token, true))}
                   >
@@ -613,22 +801,11 @@ function App() {
             </Dialog>
           </>
         )}
-        {busy && (
-          <div className="working" role="status">
-            <LinearProgress />
-            {progress > 0 ? (
-              <>
-                {size(progress)} processed{" "}
-                <Button size="small" onClick={() => api.Cancel()}>
-                  Cancel
-                </Button>
-              </>
-            ) : (
-              "Working…"
-            )}
-          </div>
+        {!inDialog && (busy || failure) && (
+          <div className="working">{feedback}</div>
         )}
         <Snackbar
+          anchorOrigin={{ vertical: "top", horizontal: "right" }}
           open={!!notice}
           autoHideDuration={6500}
           onClose={() => tell("")}
