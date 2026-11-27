@@ -19,3 +19,19 @@ build/native/lib/libsqlcipher.a: scripts/build-sqlcipher.sh build/native/bin/ope
 
 test: openssl sqlcipher
 	go test -race ./...
+
+.PHONY: frontend desktop smoke
+frontend:
+	cd frontend && npm ci --no-fund --no-audit && npm run build
+
+TAGS = desktop,production
+ifeq ($(shell uname -s),Linux)
+TAGS := $(TAGS),webkit2_41
+endif
+desktop: frontend sqlcipher
+	python3 scripts/webview-overlay.py
+	go build -modfile=build/desktop.mod -tags '$(TAGS)' -trimpath -ldflags '-s -w' -o build/secure-chat .
+
+smoke: desktop
+	go build -modfile=build/desktop.mod -tags '$(TAGS),smoke' -trimpath -o build/secure-chat-smoke .
+	build/secure-chat-smoke

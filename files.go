@@ -1,0 +1,298 @@
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"image"
+	"image/jpeg"
+	_ "image/png"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	rt "github.com/wailsapp/wails/v2/pkg/runtime"
+	"securechat/internal/chat"
+	pq "securechat/internal/crypto"
+	"securechat/internal/vault"
+)
+
+var errCancel = errors.New("cancelled")
+
+const maxArmor = 16 << 20
+
+func (d *Desktop) save(name string, write func(io.Writer) error) error {
+	path, err := rt.SaveFileDialog(d.ctx, rt.SaveDialogOptions{Title: "Save file", DefaultFilename: name})
+	if err != nil {
+		return err
+	}
+	if path == "" {
+		return errCancel
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	profile, err := filepath.EvalSymlinks(filepath.Dir(d.path))
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(profile, dir)
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return errors.New("choose a destination outside the vault profile")
+	}
+	return vault.Atomic(filepath.Join(dir, filepath.Base(path)), write)
+}
+func (d *Desktop) Identity(copyText bool) error {
+	return d.with(func(c *chat.Chat) error {
+		if copyText {
+			return rt.ClipboardSetText(d.ctx, string(pem.EncodeToMemory(&pem.Block{Type: "PQ IDENTITY", Bytes: c.Bundle})))
+		}
+		return d.save("identity.pqidentity", func(w io.Writer) error { _, err := w.Write(c.Bundle); return err })
+	})
+}
+func (d *Desktop) Export(contact, id string, copyText bool) error {
+	return d.with(func(c *chat.Chat) error {
+		var err error
+		if id == "" {
+			id, err = c.Prepare(contact)
+			if err != nil {
+				return err
+			}
+		}
+		return c.Export(id, func(blob string) error {
+			if copyText {
+				info, err := os.Stat(filepath.Join(c.Vault.Dir, "files", blob))
+				if err != nil {
+					return err
+				}
+				if info.Size() > maxArmor {
+					return errors.New("use file export for messages over 16 MiB")
+				}
+				var buf bytes.Buffer
+				if err = c.Vault.ReadBlob(blob, &buf); err != nil {
+					return err
+				}
+				return rt.ClipboardSetText(d.ctx, string(pem.EncodeToMemory(&pem.Block{Type: "PQ MESSAGE", Bytes: buf.Bytes()})))
+			}
+			return d.save("message-"+id+".pqmsg", func(w io.Writer) error { return c.Vault.ReadBlob(blob, w) })
+		})
+	})
+}
+
+func (d *Desktop) Pick() error {
+	paths, err := rt.OpenMultipleFilesDialog(d.ctx, rt.OpenDialogOptions{Title: "Import messages, identities or draft attachments"})
+	if err != nil {
+		return err
+	}
+	d.importPaths(paths)
+	return nil
+}
+func (d *Desktop) importPaths(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	reports := []string{}
+	for i, path := range paths {
+		if i >= 128 {
+			reports = append(reports, "Batch limited to 128 files")
+			break
+		}
+		var status string
+		err := d.with(func(c *chat.Chat) error { var err error; status, err = d.importPath(c, path); return err })
+		if err != nil {
+			status = err.Error()
+		}
+		reports = append(reports, status)
+	}
+	rt.EventsEmit(d.ctx, "imports", strings.Join(reports, " · "))
+}
+func (d *Desktop) importPath(c *chat.Chat, path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errors.New("choose a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return "", errors.New("file changed before import")
+	}
+	var head [64]byte
+	n, err := f.Read(head[:])
+	if err != nil && err != io.EOF {
+		return "", err
+	}
+	if _, err = f.Seek(0, 0); err != nil {
+		return "", err
+	}
+	prefix := head[:n]
+	ext := strings.ToLower(filepath.Ext(path))
+	der := bytes.HasPrefix(prefix, []byte{0x30}) && bytes.Contains(prefix, []byte{0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1})
+	armor := bytes.HasPrefix(prefix, []byte("-----BEGIN PQ "))
+	if ext == ".pqbackup" || bytes.HasPrefix(prefix, []byte(vault.BackupMagic)) {
+		return "", errors.New("restore a backup from the first-launch screen")
+	}
+	if !der && !armor && ext != ".pqmsg" && ext != ".pqidentity" {
+		if d.active == "" {
+			return "", errors.New("select a conversation to attach this file")
+		}
+		return "Attached to draft", c.Attach(d.active, filepath.Base(path), f, info.Size())
+	}
+	max := int64(pq.MaxPackage + 65536)
+	if armor {
+		max = maxArmor * 2
+	}
+	if info.Size() > max {
+		return "", errors.New("exchange file exceeds size limit")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return "", err
+	}
+	if int64(len(data)) > max {
+		return "", errors.New("exchange file exceeds size limit")
+	}
+	if armor {
+		return d.armor(c, data)
+	}
+	return d.exchange(c, data)
+}
+func (d *Desktop) Paste(text string) (string, error) {
+	var s string
+	err := d.with(func(c *chat.Chat) error { var err error; s, err = d.armor(c, []byte(text)); return err })
+	return s, err
+}
+func (d *Desktop) armor(c *chat.Chat, text []byte) (string, error) {
+	if len(text) > maxArmor*2 {
+		return "", errors.New("text exceeds import limit")
+	}
+	b, rest := pem.Decode(bytes.TrimSpace(text))
+	if b == nil || len(bytes.TrimSpace(rest)) != 0 || (b.Type != "PQ IDENTITY" && b.Type != "PQ MESSAGE") {
+		return "", errors.New("paste an armored PQ identity or message")
+	}
+	return d.exchange(c, b.Bytes)
+}
+func (d *Desktop) exchange(c *chat.Chat, data []byte) (string, error) {
+	var bundle []byte
+	var who chat.Contact
+	var blob string
+	if pq.InspectEnvelope(data) {
+		r, err := c.Receive(data)
+		if err != nil {
+			return "", err
+		}
+		if r.Status != "Approval required" {
+			return r.Status, nil
+		}
+		if len(d.pending) >= 8 {
+			return "", errors.New("review pending identities before importing more")
+		}
+		who, bundle = r.Candidate, r.Bundle
+		blob, _, err = c.Vault.PutBlob(bytes.NewReader(data))
+		if err != nil {
+			return "", err
+		}
+	} else {
+		_, candidate, err := chat.InspectIdentity(data)
+		if err != nil {
+			return "", errors.New("invalid identity or encrypted message")
+		}
+		who, bundle = candidate, data
+	}
+	if len(d.pending) >= 8 {
+		return "", errors.New("review pending identities before importing more")
+	}
+	id := vault.RandomID()
+	d.pending[id] = approval{who, id, bundle, blob}
+	return "Approval required", nil
+}
+func (d *Desktop) Decide(id string, accept bool) error {
+	return d.with(func(c *chat.Chat) error {
+		p, ok := d.pending[id]
+		if !ok {
+			return errors.New("approval expired")
+		}
+		delete(d.pending, id)
+		if p.blob != "" {
+			defer os.Remove(filepath.Join(c.Vault.Dir, "files", p.blob))
+		}
+		if !accept {
+			return nil
+		}
+		if err := c.Accept(p.bundle); err != nil {
+			return err
+		}
+		if p.blob != "" {
+			var b bytes.Buffer
+			if err := c.Vault.ReadBlob(p.blob, &b); err != nil {
+				return err
+			}
+			_, err := c.Receive(b.Bytes())
+			return err
+		}
+		return nil
+	})
+}
+func (c *Desktop) findFile(s *chat.Chat, blob string) (chat.Attachment, error) {
+	if !vault.ValidID(blob) {
+		return chat.Attachment{}, errors.New("attachment omitted or unavailable")
+	}
+	messages, err := s.Messages(c.active)
+	if err != nil {
+		return chat.Attachment{}, err
+	}
+	for _, m := range messages {
+		for _, f := range m.Files {
+			if f.Blob == blob {
+				return f, nil
+			}
+		}
+	}
+	return chat.Attachment{}, errors.New("attachment unavailable")
+}
+func (d *Desktop) SaveAttachment(blob string) error {
+	return d.with(func(c *chat.Chat) error {
+		f, err := d.findFile(c, blob)
+		if err != nil {
+			return err
+		}
+		return d.save(f.Name, func(w io.Writer) error { return c.Vault.ReadBlob(blob, w) })
+	})
+}
+func (d *Desktop) Preview(blob string) (string, error) {
+	var uri string
+	err := d.with(func(c *chat.Chat) error {
+		f, err := d.findFile(c, blob)
+		if err != nil {
+			return err
+		}
+		if f.Size > 4<<20 {
+			return errors.New("preview limited to 4 MiB")
+		}
+		var b bytes.Buffer
+		if err = c.Vault.ReadBlob(blob, &b); err != nil {
+			return err
+		}
+		config, _, err := image.DecodeConfig(bytes.NewReader(b.Bytes()))
+		if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 4_000_000 {
+			return errors.New("preview supports small JPEG and PNG images")
+		}
+		img, _, err := image.Decode(&b)
+		if err != nil {
+			return err
+		}
+		b.Reset()
+		if err = jpeg.Encode(&b, img, &jpeg.Options{Quality: 70}); err != nil {
+			return err
+		}
+		uri = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(b.Bytes())
+		return nil
+	})
+	return uri, err
+}

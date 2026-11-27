@@ -64,13 +64,13 @@ func Create(path, password string, initialize func(*Vault) error) (*Vault, error
 		return nil, err
 	}
 	v.Close()
-	if err = syncDir(stage); err != nil {
+	if err = SyncDirectory(stage); err != nil {
 		return nil, err
 	}
 	if err = os.Rename(stage, path); err != nil {
 		return nil, err
 	}
-	if err = syncDir(parent); err != nil {
+	if err = SyncDirectory(parent); err != nil {
 		return nil, err
 	}
 	return openMaster(path, master, false)

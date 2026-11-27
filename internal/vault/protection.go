@@ -73,7 +73,7 @@ func Unwrap(magic, password string, header []byte) ([]byte, error) {
 	}
 	return key, nil
 }
-func syncDir(path string) error {
+func SyncDirectory(path string) error {
 	d, err := os.Open(path)
 	if err != nil {
 		return err
@@ -101,7 +101,7 @@ func Atomic(path string, write func(io.Writer) error) error {
 	if err = os.Rename(f.Name(), path); err != nil {
 		return err
 	}
-	return syncDir(dir)
+	return SyncDirectory(dir)
 }
 func readHeader(dir string) ([]byte, error) {
 	f, err := os.Open(filepath.Join(dir, "bootstrap"))
