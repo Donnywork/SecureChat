@@ -46,7 +46,7 @@ function App() {
   const [preview, image] = useState("");
   const [saveFile, confirmSave] = useState("");
   const revision = useRef(0),
-    queue = useRef(Promise.resolve()),
+    pendingSave = useRef<Promise<string | null>>(Promise.resolve(null)),
     dirty = useRef(false),
     scope = useRef(""),
     timeline = useRef<HTMLDivElement>(null),
@@ -79,12 +79,12 @@ function App() {
     anchor.current = undefined;
     void refresh().catch((e) => tell(String(e)));
   };
-  const run = async (fn: () => Promise<unknown>) => {
+  const run = async (fn: (saveError: string | null) => Promise<unknown>) => {
     work(true);
     count(0);
     try {
-      await queue.current;
-      await fn();
+      const saveError = await pendingSave.current;
+      await fn(saveError);
     } catch (e) {
       if (String(e) !== "cancelled") tell(String(e));
     } finally {
@@ -182,15 +182,25 @@ function App() {
     type(s);
     dirty.current = true;
     const id = v.active;
-    queue.current = queue.current
-      .then(() => api.Text(id, s))
-      .catch((e) => tell(String(e)));
+    pendingSave.current = pendingSave.current.then(async () => {
+      try {
+        await api.Text(id, s);
+        return null;
+      } catch (e) {
+        const error = String(e);
+        tell(error);
+        return error;
+      }
+    });
   };
   const send = (copy: boolean, id = "") => {
     if (!v) return;
-    void run(async () => {
+    const save = pendingSave.current;
+    const exportingEdit = !id && dirty.current;
+    void run(async (saveError) => {
+      if (exportingEdit && saveError !== null) throw saveError;
       await api.Export(v.active, id, copy);
-      dirty.current = false;
+      if (pendingSave.current === save && saveError === null) dirty.current = false;
       tell(copy ? "Encrypted message copied" : "Encrypted message exported");
     });
   };
@@ -401,6 +411,7 @@ function App() {
                       aria-label="Message"
                       placeholder={`Message ${current.name}…`}
                       value={text}
+                      readOnly={busy}
                       onChange={(e) => edit(e.target.value)}
                     />
                     <div className="row">
