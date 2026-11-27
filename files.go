@@ -94,6 +94,10 @@ func (d *Desktop) importPaths(paths []string) {
 	if len(paths) == 0 {
 		return
 	}
+	rt.EventsEmit(d.ctx, "imports", strings.Join(d.importBatch(paths), " · "))
+}
+
+func (d *Desktop) importBatch(paths []string) []string {
 	reports := []string{}
 	for i, path := range paths {
 		if i >= 128 {
@@ -107,7 +111,7 @@ func (d *Desktop) importPaths(paths []string) {
 		}
 		reports = append(reports, status)
 	}
-	rt.EventsEmit(d.ctx, "imports", strings.Join(reports, " · "))
+	return reports
 }
 func (d *Desktop) importPath(c *chat.Chat, path string) (string, error) {
 	info, err := os.Lstat(path)

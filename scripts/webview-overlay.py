@@ -16,15 +16,37 @@ changes = {
         ('WKWebViewConfiguration *config = [WKWebViewConfiguration new];',
          'WKWebViewConfiguration *config = [WKWebViewConfiguration new];\n'
          '    config.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];')],
+    'darwin/WailsWebView.m': [
+        ('const char *fs_path = [url fileSystemRepresentation];',
+         'if (![url isFileURL] || [[url path] containsString:@"\\n"]) continue;\n'
+         '    const char *fs_path = [url fileSystemRepresentation];')],
     'linux/window.c': [
         ('webkit_web_view_new_with_user_content_manager((WebKitUserContentManager *)contentManager)',
          'g_object_new(WEBKIT_TYPE_WEB_VIEW, "is-ephemeral", TRUE, "user-content-manager", contentManager, NULL)'),
         ('WebKitWebContext *context = webkit_web_context_get_default();',
-         'WebKitWebContext *context = webkit_web_view_get_context(WEBKIT_WEB_VIEW(webview));')]
+         'WebKitWebContext *context = webkit_web_view_get_context(WEBKIT_WEB_VIEW(webview));'),
+        ('g_signal_connect(G_OBJECT(webview), "drag-data-received", G_CALLBACK(onDragDataReceived), NULL);\n'
+         '        g_signal_connect(G_OBJECT(webview), "drag-drop", G_CALLBACK(onDragDrop), NULL);',
+         'GtkTargetEntry target = {"text/uri-list", 0, 0};\n'
+         '        gtk_drag_dest_set(GTK_WIDGET(window), GTK_DEST_DEFAULT_ALL, &target, 1, GDK_ACTION_COPY);\n'
+         '        g_signal_connect(window, "drag-data-received", G_CALLBACK(onNativeDrop), NULL);')],
+    'windows/frontend.go': [
+        ('go f.dispatchMessage(message)', 'if !strings.HasPrefix(message, "D") { go f.dispatchMessage(message) }'),
+        ('if strings.HasPrefix(message, "file:drop") {', 'if strings.HasPrefix(message, "file:drop:") {'),
+        ('if len(coords) == 2 {', 'if len(coords) == 2 && !strings.Contains(coords[1], ":") {')]
 }
+# Native and WebView binding messages have separate entry points before the
+# shared dispatcher. Only native drops may carry filesystem paths.
+for platform in ('darwin', 'linux'):
+    changes[platform + '/frontend.go'] = [('f.processMessage(msg.message)',
+        'if len(msg.message) > 0 && msg.message[0] != \'D\' { f.processMessage(msg.message) }')]
 for name, replacements in changes.items():
     source = root / 'internal/frontend/desktop' / name
     text = source.read_text()
+    if name == 'linux/window.c':
+        start = text.index('char *droppedFiles = NULL;')
+        end = text.index('// WebView\n', start)
+        text = text[:start] + pathlib.Path('packaging/gtk-file-drop.c.in').read_text() + text[end:]
     for before, after in replacements:
         if text.count(before) != 1:
             raise SystemExit(f'Review WebView integration after Wails update: {name}')

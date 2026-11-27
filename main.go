@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -35,7 +36,10 @@ func main() {
 		Title: "Secure Chat", Width: 1180, Height: 780, MinWidth: 720, MinHeight: 530,
 		AssetServer: &assetserver.Options{Assets: assets}, OnStartup: d.start,
 		OnShutdown: func(context.Context) { d.Cancel(); d.mu.Lock(); defer d.mu.Unlock(); d.closeSession() },
-		Bind:       []interface{}{d}, DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
+		Bind:       []interface{}{d},
+		// WebView2 supplies native file objects to its DOM drop handler. GTK and
+		// AppKit receive their drops on the native window instead.
+		DragAndDrop:        &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: runtime.GOOS != "windows"},
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "org.securechat.desktop"}, Mac: &mac.Options{ContentProtection: true},
 	}
 	if smokeSetup != nil {
