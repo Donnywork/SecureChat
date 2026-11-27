@@ -2,6 +2,8 @@
 
 Secure Chat is an offline desktop app for exchanging signed and encrypted messages and files. Each person keeps a password-protected vault on their own device. The app exports `.pqmsg` files for transfer over a channel of your choice.
 
+[Getting started: install and run Alice and Bob on one machine](docs/getting-started.md) · [Acceptance guide: offline exchange, verification, and recovery](docs/acceptance.md)
+
 ## Try a conversation
 
 1. Create a vault and save the master password. Losing the password means losing access to that vault.
@@ -46,11 +48,11 @@ The native exchange test checks bidirectional CLI interoperability and rejection
 
 The mixed-file test routes envelopes from two contacts in one batch, reports a damaged file and a duplicate, and verifies empty, text, PNG, document, and DER certificate attachments byte for byte. The restore tests check contact pins, preserved draft and theme selections, and rejection of tampered or internally inconsistent backups.
 
-Each packaged executable reports source revision `442f1d2` and a clean source tree in its Go build information. The macOS ARM64 build output measured 16,789,890 bytes. The signed executable inside the DMG measured 16,710,416 bytes.
+The macOS package reports source revision `2407c69` and includes named local profiles. The Linux and Windows packages report `442f1d2` and use a single vault per user. All three executables report clean source trees in their Go build information. The macOS ARM64 build output measured 16,822,962 bytes. The signed executable inside the DMG measured 16,743,296 bytes.
 
 | Local package | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `SecureChat-macos-arm64.dmg` | 7,963,348 | `5ec4f3cefdbed7d766511079d3e5889fd761f3d50c47c1a12599c8a1b377a626` |
+| `SecureChat-macos-arm64.dmg` | 7,976,063 | `dbb0551ae00b04d6b885e212df84230fa6569f2e727fca6ddc76ed7aac05b477` |
 | `secure-chat_0.1.0_arm64.deb` | 6,446,116 | `27169997d2204a71abbf1ec36cc96b8671b8ab7d147f752698e97930c99e16ce` |
 | `SecureChat-windows-x64.exe` | 7,983,051 | `d4a95f6a4c8c9b871392dfcfe82178801ef7bf3a0c0fd47d1947ea604dfe3054` |
 

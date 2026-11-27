@@ -1,0 +1,73 @@
+# Getting started with Secure Chat
+
+You can try a complete conversation on one Mac. Open Alice and Bob in two windows, exchange their public identities, then pass a message file between them using a folder in Finder. Each window has its own encrypted vault. No server, Docker container, or network connection is needed to use the app.
+
+## Open Alice and Bob on this Mac
+
+From the repository root, run both commands in Terminal. The local build is ready to use.
+
+```sh
+./build/secure-chat --profile alice &
+./build/secure-chat --profile bob &
+```
+
+If you installed the current DMG in Applications, you can use these commands instead. `-n` tells macOS to start another instance of the app.
+
+```sh
+open -n -a '/Applications/Secure Chat.app' --args --profile alice
+open -n -a '/Applications/Secure Chat.app' --args --profile bob
+```
+
+Look for **Secure Chat — alice** and **Secure Chat — bob** in the window titles. In each window enter the matching display name, choose and confirm a different master password of at least 10 characters, and click **Create encrypted vault**. Save the passwords. There is no password recovery. On later launches with the same profile name you will see **Welcome back** and can choose **Unlock vault**.
+
+| Launch | Vault on macOS, relative to `~/Library/Application Support/SecureChat/` |
+| --- | --- |
+| `--profile alice` | `profiles/profile-alice/vault/` |
+| `--profile bob` | `profiles/profile-bob/vault/` |
+| Ordinary launch | `vault/` |
+
+A profile name starts with a lowercase letter and can contain lowercase letters, digits, and hyphens, up to 32 characters. It selects a directory and a window title. The display name and keys live inside the vault. Two profiles under one OS login share the desktop and clipboard. To start a fresh test, pick two unused profile names.
+
+## Install from a package
+
+The installers and matching `.sha256` files are in `build/packages/` on the build machine. In a fresh checkout, build for your host with `make package` and the prerequisites in the [build instructions](../README.md#build-and-run).
+
+| Platform | Verify the installer from its directory | Install and launch |
+| --- | --- | --- |
+| macOS on Apple Silicon | `shasum -a 256 -c SecureChat-macos-arm64.dmg.sha256` | Open the DMG, copy **Secure Chat** to Applications, then use the two `open -n` commands above to launch the test profiles. This local build has an ad-hoc signature. |
+| Ubuntu ARM64 | `sha256sum -c secure-chat_0.1.0_arm64.deb.sha256` | Run `sudo apt install ./secure-chat_0.1.0_arm64.deb`, then open **Secure Chat** or run `secure-chat`. Stage GTK3 and WebKitGTK 4.1 runtime dependencies before going offline. |
+| Windows x64 | In PowerShell, `(Get-FileHash .\SecureChat-windows-x64.exe -Algorithm SHA256).Hash` | Compare the printed hash with the [package table](../README.md#verification), then run the installer and open **Secure Chat** from Start. Install the Evergreen WebView2 runtime first if needed. For offline setup, stage its standalone installer. |
+
+The refreshed macOS DMG includes `--profile`. The current `.deb` and Windows installer are from `442f1d2` and use a single vault per user. For the two-window test on those platforms, build the current source first. On Linux, run the two `./build/secure-chat` commands above. On Windows, after installing a newly built package, run the following from PowerShell (adjust the path if you changed the installation directory). [Package revisions and full hashes](../README.md#verification)
+
+```powershell
+$app = "$env:LOCALAPPDATA\Programs\Secure Chat\secure-chat.exe"
+Start-Process -FilePath $app -ArgumentList '--profile','alice'
+Start-Process -FilePath $app -ArgumentList '--profile','bob'
+```
+
+Linux stores the `SecureChat` directory under `$XDG_CONFIG_HOME`, or `~/.config` by default. Windows stores it under `%APPDATA%`. Named profiles use the same relative layout shown above.
+
+## Exchange and verify identities
+
+1. Create an exchange folder in Documents, outside the vault directories. Inside it, create `from-alice` and `from-bob` so files with the same suggested name stay separate.
+2. In Alice's window open **My identity → Export identity** and save the `.pqidentity` file in `from-alice`. Repeat in Bob's window, saving in `from-bob`. Only public identity data goes in these files.
+3. Drop Alice's identity into Bob's window. In **Review incoming identity**, check the name and fingerprints and choose **Accept identity**. Repeat in the other direction. Each contact starts as **Unverified**. You can also use **Import → Choose files**, or **Copy armored identity** followed by **Import → Armored text → Import text**.
+4. In Bob's **Contacts**, click Alice's trust badge. Compare both **Signing key · SHA-256** and **Encryption key · SHA-256** against Alice's **My identity**. Click **Mark verified** only if both match. In Alice's window, verify Bob the same way. In a real exchange, compare the values over an independent channel such as a call with the person.
+
+## Send a message and get a reply
+
+1. In Alice's sidebar select Bob. Type `Hello Bob` and drop a small document into the window or use **＋ Attach**. A chip with the filename should appear in the composer.
+2. Click **Encrypt & export** and save the `.pqmsg` in `from-alice`. The message shows **Exported** when the save succeeds. That status records the local export. Bob still needs the file.
+3. Drop the `.pqmsg` into Bob's window and select Alice in the sidebar. Bob should see `Hello Bob`, the attachment, and **Signature valid**. To retrieve the attachment, use **Save → Choose destination**. The saved copy is plaintext outside the vault.
+4. In Bob's Alice conversation, type a reply and choose **Copy armored**. In Alice's window, paste the complete block into **Import → Armored text** and choose **Import text**. The reply appears in Bob's conversation. Use file export for encrypted envelopes larger than 16 MiB.
+
+If a `.pqmsg` is rejected, check that you opened the recipient's window and transferred the complete file. If the app rejects a draft over 1 MiB of text, shorten the edit and try again. Cancelling a save keeps the draft available for retry.
+
+## Back up, restore, and finish the test
+
+In Bob's **Backup** panel leave the default selections on, choose **Review selection**, check the counts, enter Bob's current master password, and choose **Export encrypted backup**. Save the `.pqbackup` outside the profile directories. It contains Bob's private keys. A later password change leaves this backup protected by the password used at export.
+
+To try restoring, launch the same binary with `--profile bob-restore` (choose a new name if it already exists). From **Create your vault**, choose **Restore a backup**, enter the backup password, and click **Select backup and review**. Pick the backup, check the summary, choose **Restore into a new vault**, then unlock with the backup password. Compare the restored fingerprints and history with Bob's original window. For continued use, choose one copy of Bob's identity. Independent copies do not synchronize.
+
+Quit the test windows when finished. To keep the test for later, leave the directories in place. To discard it, remove only the named test profile folders you created and the test files in your exchange folder. The default vault has its own directory as shown above. For a repeatable sign-off with expected results, follow the [acceptance guide](acceptance.md).
