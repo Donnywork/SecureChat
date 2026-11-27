@@ -29,12 +29,6 @@ async function desktopSmoke(identity) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
-  async function exportWith(label) {
-    const action = button(label);
-    action.click();
-    await until(() => action.disabled, `${label} to start`);
-    await until(() => !action.disabled, `${label} to finish`);
-  }
 
   try {
     await until(() => has("Create your vault"), "onboarding");
@@ -68,21 +62,33 @@ async function desktopSmoke(identity) {
     button("Attach files…").click();
     await until(() => has("2 files in this message") && has("first.pqmsg") && has("second.pqmsg"), "two files in one draft");
 
-    // Observe the export boundary without opening a file dialog or writing to the user's clipboard.
-    const exports = [];
-    api.Export = async () => { exports.push((await api.State()).draft.text); };
     const oversized = "x".repeat(1024 * 1024 + 1);
     edit(oversized);
-    // Click immediately, then try the other export path after the save has settled.
-    for (const label of ["Encrypt & export", "Copy armored"]) {
-      await exportWith(label);
-      if (exports.length) throw Error(`${label} exported a stale draft after the save failed`);
-      if (!has("message text exceeds 1 MiB")) throw Error("Missing draft save error");
-      if (editor().value !== oversized) throw Error(`${label} discarded the rejected edit`);
+    button("Add to chat").click();
+    await until(() => has("message text exceeds 1 MiB") && !button("Add to chat").disabled, "rejected edit");
+    if (editor().value !== oversized || (await api.State()).messages.length) throw Error("Posted or discarded an unsaved edit");
+    for (const text of ["first message", "second message", "keep for later"]) {
+      edit(text);
+      editor().dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true}));
+      await until(() => editor()?.value === "" && [...document.querySelectorAll("article")].some(a => a.textContent.includes(text)), "posted separate message");
     }
-    edit("corrected draft");
-    await exportWith("Encrypt & export");
-    if (exports.length !== 1 || exports[0] !== "corrected draft") throw Error("Correction did not reach export");
+    await api.Lock();
+    await until(() => has("Welcome back"), "lock with queued messages");
+    await api.Open("", "smoke password", "", false);
+    await api.Select(approval.candidate.id);
+    refresh();
+    await until(() => document.querySelectorAll("article").length === 3, "persisted messages");
+    edit("unfinished draft");
+    document.querySelector("button.export-action").click();
+    await until(() => document.querySelectorAll(".export-list input:checked").length === 3, "three preselected messages");
+    document.querySelectorAll(".export-list input")[2].click();
+    button("Save file…").click();
+    await until(() => has("Export cancelled") && !button("Save file…").disabled, "cancelled batch save");
+    if ((await api.State()).messages.some(m => m.exported)) throw Error("Cancellation marked a message exported");
+    button("Save file…").click();
+    await until(() => has("Saved 2 messages") && !document.querySelector(".export-list"), "one published batch");
+    const state = await api.State();
+    if (state.messages.filter(m => m.exported).length !== 2 || state.messages[2].exported || state.draft.text !== "unfinished draft") throw Error("Export changed unselected messages or draft");
     window.runtime.EventsEmit("smoke-result", "ok");
   } catch (err) {
     window.runtime.EventsEmit("smoke-result", String(err));

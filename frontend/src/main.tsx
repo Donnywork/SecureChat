@@ -22,6 +22,7 @@ import "./style.css";
 import { api, size, type Contact, type View } from "./api";
 import { Backup, Fingerprints, Gate, Settings } from "./dialogs";
 import { IdentityPanel } from "./identity";
+import { MessageExport } from "./message-export";
 
 type Panel = "Contacts" | "My identity" | "Import" | "Settings" | "Backup" | "";
 const localDate = (s: string) =>
@@ -52,12 +53,14 @@ function App() {
   const [contact, inspect] = useState<Contact>();
   const [preview, image] = useState("");
   const [saveFile, confirmSave] = useState("");
+  const [exporting, showExport] = useState(false);
   const revision = useRef(0),
     running = useRef(false),
     follow = useRef(true),
     pendingSave = useRef<Promise<string | null>>(Promise.resolve(null)),
     dirty = useRef(false),
     scope = useRef(""),
+    composerInput = useRef<HTMLTextAreaElement>(null),
     timeline = useRef<HTMLDivElement>(null),
     anchor = useRef<{ id: string; top: number } | undefined>(undefined),
     lastActive = useRef("");
@@ -84,6 +87,7 @@ function App() {
     inspect(undefined);
     image("");
     confirmSave("");
+    showExport(false);
     tell("");
     setFailure("");
     setImportReport("");
@@ -187,11 +191,11 @@ function App() {
       createTheme({
         palette: {
           mode,
-          primary: { main: mode === "dark" ? "#91d8ca" : "#086555" },
+          primary: { main: mode === "dark" ? "#b6c7fc" : "#344d91" },
           background:
             mode === "dark"
-              ? { default: "#151c1c", paper: "#202929" }
-              : { default: "#fafbf9", paper: "#ffffff" },
+              ? { default: "#17181c", paper: "#242529" }
+              : { default: "#fafafa", paper: "#ffffff" },
         },
         typography: {
           fontFamily: '"DM Sans Variable",system-ui,sans-serif',
@@ -235,16 +239,17 @@ function App() {
     });
     pendingSave.current = save;
   };
-  const send = (copy: boolean, id = "") => {
+  const post = () => {
     if (!v) return;
     const save = pendingSave.current;
-    const exportingEdit = !id && dirty.current;
+    const postingEdit = dirty.current;
     void run(async (saveError) => {
-      if (exportingEdit && saveError !== null) throw saveError;
-      await api.Export(v.active, id, copy);
+      if (postingEdit && saveError !== null) throw saveError;
+      await api.Post(v.active);
+      follow.current = true;
+      composerInput.current?.focus();
       if (pendingSave.current === save && saveError === null)
         dirty.current = false;
-      tell(copy ? "Encrypted message copied" : "Encrypted message exported");
     });
   };
   const close = () => {
@@ -263,7 +268,23 @@ function App() {
   const cannotSend =
     current?.trust === "Blocked" || current?.trust === "Key changed";
   const omitted = v?.draft?.files?.some((f) => !f.blob);
-  const inDialog = !!(panel || candidate || contact || preview || saveFile);
+  const outgoing = msgs.filter(
+    (m) => m.sender === v?.self.id && !m.files?.some((f) => !f.blob),
+  );
+  const ready = outgoing.filter((m) => !m.exported).length;
+  const canPost =
+    !busy &&
+    !cannotSend &&
+    !omitted &&
+    (!!text.trim() || !!v?.draft?.files?.length);
+  const inDialog = !!(
+    panel ||
+    candidate ||
+    contact ||
+    preview ||
+    saveFile ||
+    exporting
+  );
   const feedback = (
     <>
       {failure && (
@@ -293,10 +314,8 @@ function App() {
         ) : (
           <>
             <aside>
-              <div className="brand">
-                <i aria-hidden="true">S</i> Secure Chat
-              </div>
-              <Button variant="contained" onClick={() => open("Contacts")}>
+              <div className="brand">Secure Chat</div>
+              <Button variant="outlined" onClick={() => open("Contacts")}>
                 ＋ New chat
               </Button>
               <TextField
@@ -364,11 +383,23 @@ function App() {
                     onClick={() => inspect(current)}
                   />
                 )}
-                <span className="vaultstate">● Vault unlocked</span>
+                {current && (
+                  <Button
+                    className="export-action"
+                    variant="outlined"
+                    disabled={busy || cannotSend || !outgoing.length}
+                    onClick={() => {
+                      setFailure("");
+                      showExport(true);
+                    }}
+                  >
+                    Export messages…
+                    {ready > 0 && <span className="ready-count">{ready}</span>}
+                  </Button>
+                )}
               </header>
               {!current ? (
                 <div className="empty">
-                  <span className="brandmark">S</span>
                   <h1>
                     {contacts.length
                       ? "Choose a conversation"
@@ -392,7 +423,10 @@ function App() {
                     {msgs.length === 0 && (
                       <div className="empty">
                         <h2>A new conversation</h2>
-                        <p>Write a message or drop files into the composer.</p>
+                        <p>
+                          Add messages here, then export them together when
+                          you’re ready.
+                        </p>
                       </div>
                     )}
                     {msgs.map((m, i) => {
@@ -465,16 +499,15 @@ function App() {
                               ))}
                             </div>
                             <div className="meta">
-                              {m.state}
+                              {mine && !m.exported
+                                ? m.files?.some((f) => !f.blob)
+                                  ? "Attachments omitted from backup"
+                                  : "Ready to export"
+                                : m.state}
                               {new Date(m.created).getTime() >
                               Date.now() + 300000
                                 ? " · Sender time is in the future"
                                 : ""}
-                              {mine && (
-                                <button onClick={() => send(false, m.id)}>
-                                  Export again
-                                </button>
-                              )}
                             </div>
                           </article>
                         </div>
@@ -525,11 +558,23 @@ function App() {
                       </div>
                     )}
                     <textarea
+                      ref={composerInput}
                       aria-label="Message"
                       placeholder={`Message ${current.name}…`}
                       value={text}
                       readOnly={busy}
                       onChange={(e) => edit(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (
+                          e.key === "Enter" &&
+                          !e.shiftKey &&
+                          !e.nativeEvent.isComposing &&
+                          e.nativeEvent.keyCode !== 229
+                        ) {
+                          e.preventDefault();
+                          if (canPost) post();
+                        }
+                      }}
                     />
                     {draftError && (
                       <Alert
@@ -578,23 +623,33 @@ function App() {
                       </Button>
                       <span className="spacer" />
                       <Button
-                        disabled={busy || cannotSend || omitted}
-                        onClick={() => send(true)}
-                      >
-                        Copy armored
-                      </Button>
-                      <Button
                         variant="contained"
-                        disabled={busy || cannotSend || omitted}
-                        onClick={() => send(false)}
+                        disabled={!canPost}
+                        onClick={post}
                       >
-                        Encrypt &amp; export
+                        Add to chat
                       </Button>
                     </div>
                   </div>
                 </>
               )}
             </main>
+            {exporting && current && (
+              <MessageExport
+                key={current.id}
+                contact={current.id}
+                name={current.name}
+                messages={outgoing}
+                busy={busy}
+                close={() => {
+                  showExport(false);
+                  setFailure("");
+                }}
+                run={run}
+                feedback={feedback}
+                tell={tell}
+              />
+            )}
             <Dialog
               open={!!panel}
               onClose={busy ? undefined : close}
@@ -610,9 +665,9 @@ function App() {
                 ) : panel === "Import" ? (
                   <div className="fields">
                     <p>
-                      Select several .pqmsg or identity files at once, or drop
-                      them into the window. Each message goes to its sender’s
-                      conversation.
+                      Select .pqbatch bundles, .pqmsg messages or identity
+                      files, or drop them into the window. Each message goes to
+                      its sender’s conversation.
                     </p>
                     <Button
                       variant="outlined"

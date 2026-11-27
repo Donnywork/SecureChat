@@ -60,11 +60,11 @@ Linux stores the `SecureChat` directory under `$XDG_CONFIG_HOME`, or `~/.config`
 ## Send a message and get a reply
 
 1. In Alice's sidebar select Bob. Type `Hello Bob` and choose **Attach files…**. You can select several files in the same dialog (Command-click on Mac, Ctrl-click on Windows or Linux). The composer lists their names, count and total size. All selected files, including existing `.pqmsg` files, travel inside one new encrypted message. To read incoming `.pqmsg` files instead, drop them into the window or use **Import → Choose files**.
-2. Click **Encrypt & export** and save the `.pqmsg` in `from-alice`. The message shows **Exported** when the save succeeds. That status records the local export. Bob still needs the file.
-3. Drop the `.pqmsg` into Bob's window and select Alice in the sidebar. Bob should see `Hello Bob`, the attachment, and **Signature valid**. To retrieve the attachment, use **Save → Choose destination**. The saved copy is plaintext outside the vault.
-4. In Bob's Alice conversation, type a reply and choose **Copy armored**. In Alice's window, paste the complete block into **Import → Armored text** and choose **Import text**. The reply appears in Bob's conversation. Use file export for encrypted envelopes larger than 16 MiB.
+2. Click **Add to chat** or press **Enter**. Use **Shift+Enter** for a new line. Write a second message and add it too. Both messages stay in Alice’s vault as **Ready to export**, even if she closes the app.
+3. Choose **Export messages…** in the conversation header. New messages are preselected. Check the messages you want and click **Save file…**. Save the `.pqbatch` in `from-alice`, then drop that one file into Bob’s window. Bob sees two separate messages, each with its own attachments. To save an attachment outside the vault, choose **Save → Choose destination**.
+4. In Bob’s window, add a reply to the chat and open **Export messages…**. Selecting just one message lets you save an ordinary `.pqmsg` or choose **Copy armored**. In Alice’s window, drop the file or paste the full armored text into **Import → Armored text → Import text**. Use a file for envelopes larger than 16 MiB. Older app builds can read single `.pqmsg` files. Both participants need this version to exchange `.pqbatch` bundles.
 
-If a `.pqmsg` is rejected, check that you opened the recipient's window and transferred the complete file. If the app rejects a draft over 1 MiB of text, shorten the edit and try again. Cancelling a save keeps the draft available for retry.
+If a message file is rejected, check that you opened the recipient's window and transferred the complete file. If the app rejects a draft over 1 MiB of text, shorten the edit and try again. Cancelling an export keeps your selection and queued messages available for retry.
 
 ## Back up, restore, and finish the test
 

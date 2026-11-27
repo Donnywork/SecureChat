@@ -8,7 +8,7 @@ Secure Chat is an offline desktop app for exchanging signed and encrypted messag
 
 1. Create a vault and save the master password. Losing the password means losing access to that vault.
 2. Open **My identity** and share the `.pqidentity` file or its armored text. Drop the other person's identity into the app, accept it, and compare both fingerprints through an independent channel before marking the contact verified.
-3. Select the contact, write a message, and add files. **Encrypt & export** saves the envelope. **Copy armored** copies an equivalent text representation. A cancelled save keeps the encrypted draft.
+3. In a conversation, press **Enter** or click **Add to chat** for each message. Attach files to any message and keep writing. When ready, choose **Export messages…**, select the messages, and save one encrypted file. The recipient can drop it into their window to read each message separately.
 4. Drop incoming messages anywhere in the window. The signed sender and recipient determine their conversation. The timeline uses the original signed timestamps. Each bubble shows its local export or signature status.
 5. Open **Backup** to choose conversations, attachments, drafts, and settings. Review the estimate and enter the current password. Restore from the first-launch screen into a fresh profile. Earlier backups keep their original passwords.
 

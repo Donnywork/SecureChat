@@ -271,7 +271,7 @@ export function Gate({ v, run }: { v: View; run: Run }) {
     <main className="gate">
       <div className="gatepanel">
         <div className="brand">
-          <i aria-hidden="true">S</i> Secure Chat
+          Secure Chat
         </div>
         <h1>
           {restore

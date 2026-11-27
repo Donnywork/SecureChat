@@ -61,7 +61,18 @@ func init() {
 			panic(err)
 		}
 		identity := pem.EncodeToMemory(&pem.Block{Type: "PQ IDENTITY", Bytes: peer.session.Bundle})
-		peer.closeSession()
+		bundlePath := filepath.Join(root, "roundtrip.pqbatch")
+		saveCount := 0
+		d.saveMessages = func(_ context.Context, opts rt.SaveDialogOptions) (string, error) {
+			saveCount++
+			if filepath.Ext(opts.DefaultFilename) != ".pqbatch" {
+				return "", fmt.Errorf("expected multi-message file")
+			}
+			if saveCount == 1 {
+				return "", nil
+			}
+			return bundlePath, nil
+		}
 		app.SingleInstanceLock = nil
 		passed := false
 		timer := time.AfterFunc(45*time.Second, func() { fmt.Fprintln(os.Stderr, "Desktop smoke timed out"); os.RemoveAll(root); os.Exit(1) })
@@ -82,6 +93,26 @@ func init() {
 						if err != nil || contact.ID != c.Self.ID {
 							return fmt.Errorf("exported identity did not verify")
 						}
+						if saveCount != 2 {
+							return fmt.Errorf("expected one cancelled and one successful batch save, got %d", saveCount)
+						}
+						report := peer.importBatch([]string{bundlePath})
+						if len(peer.pending) != 1 || len(peer.pending[0].blobs) != 2 {
+							return fmt.Errorf("expected one identity review for both messages: %v", report)
+						}
+						if err := peer.Decide(peer.pending[0].Token, true); err != nil {
+							return err
+						}
+						messages, err := peer.session.Messages(contact.ID)
+						if err != nil || len(messages) != 2 || messages[0].Text != "first message" || messages[1].Text != "second message" || len(messages[0].Files) != 2 || len(messages[1].Files) != 0 {
+							return fmt.Errorf("two separate messages and their attachments did not reach the peer: %v", err)
+						}
+						for _, file := range messages[0].Files {
+							var data bytes.Buffer
+							if err := peer.session.Vault.ReadBlob(file.Blob, &data); err != nil || data.String() != file.Name {
+								return fmt.Errorf("attachment changed in transit")
+							}
+						}
 						return nil
 					})
 					if err != nil {
@@ -96,6 +127,7 @@ func init() {
 		}
 		return func() {
 			timer.Stop()
+			peer.closeSession()
 			os.RemoveAll(root)
 			if !passed {
 				os.Exit(1)

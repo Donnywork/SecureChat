@@ -75,7 +75,12 @@ interface API {
   ChooseIdentityFolder(): Promise<string>;
   ExportIdentity(location: "exports" | "downloads" | "chosen"): Promise<string>;
   AttachFiles(contact: string): Promise<string>;
-  Export(contact: string, id: string, copy: boolean): Promise<void>;
+  Post(contact: string): Promise<void>;
+  ExportSelection(
+    contact: string,
+    ids: string[],
+    copy: boolean,
+  ): Promise<string>;
   Pick(): Promise<void>;
   Paste(text: string): Promise<string>;
   Decide(id: string, accept: boolean): Promise<void>;
