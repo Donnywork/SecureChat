@@ -128,21 +128,17 @@ func (d *Desktop) importPath(c *chat.Chat, path string) (string, error) {
 		return "", errors.New("file changed before import")
 	}
 	var head [64]byte
-	n, err := f.Read(head[:])
+	n, err := f.ReadAt(head[:], 0)
 	if err != nil && err != io.EOF {
-		return "", err
-	}
-	if _, err = f.Seek(0, 0); err != nil {
 		return "", err
 	}
 	prefix := head[:n]
 	ext := strings.ToLower(filepath.Ext(path))
-	der := bytes.HasPrefix(prefix, []byte{0x30}) && bytes.Contains(prefix, []byte{0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1})
 	armor := bytes.HasPrefix(prefix, []byte("-----BEGIN PQ "))
 	if ext == ".pqbackup" || bytes.HasPrefix(prefix, []byte(vault.BackupMagic)) {
 		return "", errors.New("restore a backup from the first-launch screen")
 	}
-	if !der && !armor && ext != ".pqmsg" && ext != ".pqidentity" {
+	if !pq.HasExchangePrefix(prefix) && !armor && ext != ".pqmsg" && ext != ".pqidentity" {
 		if d.active == "" {
 			return "", errors.New("select a conversation to attach this file")
 		}

@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"image"
 	"image/png"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"securechat/internal/chat"
 	"securechat/internal/vault"
@@ -59,21 +64,39 @@ func TestMixedFileDrop(t *testing.T) {
 		}
 		return write(name, out.Bytes())
 	}
-	first, other := packet(alice, "opaque.bin"), packet(carol, "message.pqmsg")
+	first, other := packet(alice, "message.pqmsg"), packet(carol, "opaque.bin")
 	var picture bytes.Buffer
 	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Unix(0, 0), NotAfter: time.Unix(86400, 0)}
+	certificateDER, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+	if err != nil {
 		t.Fatal(err)
 	}
 	files := []struct {
 		name string
 		data []byte
-	}{{"empty", nil}, {"notes.txt", []byte("hello\r\n")}, {"image.png", picture.Bytes()}, {"document.rtf", []byte(`{\rtf1 Sample document}`)}}
+	}{
+		{"empty", nil},
+		{"notes.txt", []byte("hello\r\n")},
+		{"image.png", picture.Bytes()},
+		{"document.rtf", []byte(`{\rtf1 Sample document}`)},
+		{"certificate.der", certificateDER},
+	}
 	paths := []string{first, write("damaged.pqmsg", []byte("corrupt")), other, first, write("identity.data", carol.Bundle)}
 	for _, f := range files {
 		paths = append(paths, write(f.name, f.data))
 	}
 	report := d.importBatch(paths)
-	want := []string{"Imported", "invalid identity or encrypted message", "Imported", "Duplicate", "Approval required", "Attached to draft", "Attached to draft", "Attached to draft", "Attached to draft"}
+	want := []string{"Imported", "invalid identity or encrypted message", "Imported", "Duplicate", "Approval required"}
+	for range files {
+		want = append(want, "Attached to draft")
+	}
 	if !slices.Equal(report, want) {
 		t.Fatalf("batch report %q", report)
 	}

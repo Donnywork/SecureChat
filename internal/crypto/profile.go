@@ -3,6 +3,7 @@ package crypto
 import (
 	"bytes"
 	"encoding/asn1"
+	"slices"
 
 	"golang.org/x/crypto/cryptobyte"
 	der "golang.org/x/crypto/cryptobyte/asn1"
@@ -19,10 +20,37 @@ const (
 	digestOID = "2.16.840.1.101.3.4.2.3"
 )
 
-func oid(s *cryptobyte.String, value string) bool {
+// HasExchangePrefix recognizes a CMS ContentInfo by its leading contentType.
+// The caller supplies only the file prefix. Full CMS validation follows import classification.
+func HasExchangePrefix(prefix []byte) bool {
+	if len(prefix) < 2 || prefix[0] != byte(der.SEQUENCE) {
+		return false
+	}
+	length := uint32(prefix[1])
+	prefix = prefix[2:]
+	if length >= 128 {
+		width := int(length & 0x7f)
+		// Four length octets cover the largest supported exchange.
+		if width == 0 || width > 4 || len(prefix) < width || prefix[0] == 0 {
+			return false
+		}
+		length = 0
+		for _, b := range prefix[:width] {
+			length = length<<8 | uint32(b)
+		}
+		if length < 128 {
+			return false
+		}
+		prefix = prefix[width:]
+	}
+	fields := cryptobyte.String(prefix[:min(int64(length), int64(len(prefix)))])
+	return oid(&fields, signedOID, authOID)
+}
+
+func oid(s *cryptobyte.String, allowed ...string) bool {
 	var id asn1.ObjectIdentifier
 	// All profile OIDs fit in a short-form length. Bound allocation in the decoder.
-	return len(*s) >= 2 && (*s)[1] <= 32 && s.ReadASN1ObjectIdentifier(&id) && id.String() == value
+	return len(*s) >= 2 && (*s)[1] <= 32 && s.ReadASN1ObjectIdentifier(&id) && slices.Contains(allowed, id.String())
 }
 
 func integer(s *cryptobyte.String, want int) bool {
