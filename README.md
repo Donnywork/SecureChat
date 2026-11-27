@@ -48,11 +48,11 @@ The native exchange test checks bidirectional CLI interoperability and rejection
 
 The mixed-file test routes envelopes from two contacts in one batch, reports a damaged file and a duplicate, and verifies empty, text, PNG, document, and DER certificate attachments byte for byte. The restore tests check contact pins, preserved draft and theme selections, and rejection of tampered or internally inconsistent backups.
 
-The macOS package reports source revision `84166e1` and includes direct public identity export and named profiles. The Linux and Windows packages report `442f1d2` and use a single vault per user. All three executables report clean source trees in their Go build information. The macOS ARM64 build output measured 16,822,994 bytes. The signed executable inside the DMG measured 16,743,328 bytes.
+The macOS package reports source revision `b9db43a` and includes the identity folder picker and multi-file composer. The Linux and Windows packages report `442f1d2` and use a single vault per user. All three executables report clean source trees in their Go build information. The macOS ARM64 build output measured 16,839,522 bytes. The signed executable inside the DMG measured 16,759,760 bytes.
 
 | Local package | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `SecureChat-macos-arm64.dmg` | 7,982,206 | `6b5a683efaa60d915386865d31554edfd1313b4b0f58ea1239117c3e68c33eeb` |
+| `SecureChat-macos-arm64.dmg` | 7,989,507 | `aa232d6316d1358faa1759d964cf73abafbf46d414d960787c8aa3483455c12c` |
 | `secure-chat_0.1.0_arm64.deb` | 6,446,116 | `27169997d2204a71abbf1ec36cc96b8671b8ab7d147f752698e97930c99e16ce` |
 | `SecureChat-windows-x64.exe` | 7,983,051 | `d4a95f6a4c8c9b871392dfcfe82178801ef7bf3a0c0fd47d1947ea604dfe3054` |
 
