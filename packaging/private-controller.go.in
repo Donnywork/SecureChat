@@ -1,0 +1,40 @@
+//go:build windows
+
+package edge
+
+import (
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// These two COM interfaces and their inherited slots are specified by
+// WebView2.h (SDK 1.0.2903.40). The underlying edge package supplies the
+// controller completion handler. Refuse startup if InPrivate is unavailable.
+func (env *ICoreWebView2Environment) createPrivateController(hwnd uintptr, handler *iCoreWebView2CreateCoreWebView2ControllerCompletedHandler) error {
+	type environment10Vtbl struct {
+		_IUnknownVtbl
+		inherited [17]ComProc // Environment through Environment9
+		createOptions, createWithOptions ComProc
+	}
+	type optionsVtbl struct {
+		_IUnknownVtbl
+		getProfileName, putProfileName, getInPrivate, putInPrivate ComProc
+	}
+	var env10 *struct{vtbl *environment10Vtbl}
+	iid := windows.GUID{Data1: 0xee0eb9df, Data2: 0x6f12, Data3: 0x46ce, Data4: [8]byte{0xb5,0x3f,0x3f,0x47,0xb9,0xc9,0x28,0xe0}}
+	hr,_,_ := env.vtbl.QueryInterface.Call(uintptr(unsafe.Pointer(env)), uintptr(unsafe.Pointer(&iid)), uintptr(unsafe.Pointer(&env10)))
+	if hr != 0 { return windows.Errno(hr) }
+	self := uintptr(unsafe.Pointer(env10))
+	defer env10.vtbl.Release.Call(self)
+	var opts *struct{vtbl *optionsVtbl}
+	hr,_,_ = env10.vtbl.createOptions.Call(self, uintptr(unsafe.Pointer(&opts)))
+	if hr != 0 { return windows.Errno(hr) }
+	options := uintptr(unsafe.Pointer(opts))
+	defer opts.vtbl.Release.Call(options)
+	hr,_,_ = opts.vtbl.putInPrivate.Call(options, 1)
+	if hr != 0 { return windows.Errno(hr) }
+	hr,_,_ = env10.vtbl.createWithOptions.Call(self, hwnd, options, uintptr(unsafe.Pointer(handler)))
+	if hr != 0 { return windows.Errno(hr) }
+	return nil
+}

@@ -17,7 +17,7 @@ def collect(label, source):
     (out / name).write_bytes(label.encode() + b'\n\n' + b'\n\n'.join(f.read_bytes() for f in files))
 
 
-collect('OpenSSL-4.1.0', Path('build/openssl-4.1.0'))
+collect('OpenSSL-4.1.0-sc1', Path('build/openssl-4.1.0-sc1'))
 collect('SQLCipher-4.20.0', Path('build/sqlcipher-4.20.0'))
 goroot = Path(subprocess.check_output(['go', 'env', 'GOROOT'], text=True).strip())
 collect(subprocess.check_output(['go', 'env', 'GOVERSION'], text=True).strip(),

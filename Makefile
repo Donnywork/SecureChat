@@ -1,12 +1,15 @@
 .PHONY: openssl openssl-test cms-test
 
+# cgo's build cache does not track external static archives.
+native_flags = CGO_CPPFLAGS="$(CGO_CPPFLAGS) -DPQ_NATIVE_BUILD_`shasum -a 256 build/native/lib/libcrypto.a build/native/lib/libsqlcipher.a | shasum -a 256 | cut -c1-16`"
+
 openssl: build/native/bin/openssl
 
-build/native/bin/openssl: scripts/build-openssl.sh
+build/native/bin/openssl: scripts/build-openssl.sh scripts/openssl-fixes.lock
 	sh scripts/build-openssl.sh
 
 openssl-test: openssl
-	$(MAKE) -C build/openssl-4.1.0 test
+	$(MAKE) -C build/openssl-4.1.0-sc1 test
 
 cms-test: openssl
 	sh scripts/cms-roundtrip.sh
@@ -18,22 +21,27 @@ build/native/lib/libsqlcipher.a: scripts/build-sqlcipher.sh build/native/bin/ope
 	sh scripts/build-sqlcipher.sh
 
 test: openssl sqlcipher
-	go test -race ./...
+	$(native_flags) go test -race ./...
 
 .PHONY: frontend desktop smoke
 frontend:
 	cd frontend && npm ci --no-fund --no-audit && npm run build
 
 TAGS = desktop,production
+DESKTOP_LDFLAGS = -s -w
+ifeq ($(OS),Windows_NT)
+TAGS := $(TAGS),wv2runtime.error
+DESKTOP_LDFLAGS += -H windowsgui
+endif
 ifeq ($(shell uname -s),Linux)
 TAGS := $(TAGS),webkit2_41
 endif
 desktop: frontend sqlcipher
 	python3 scripts/webview-overlay.py
-	go build -modfile=build/desktop.mod -tags '$(TAGS)' -trimpath -ldflags '-s -w' -o build/secure-chat .
+	$(native_flags) go build -modfile=build/desktop.mod -tags '$(TAGS)' -trimpath -ldflags '$(DESKTOP_LDFLAGS)' -o build/secure-chat .
 
 smoke: desktop
-	go build -modfile=build/desktop.mod -tags '$(TAGS),smoke' -trimpath -o build/secure-chat-smoke .
+	$(native_flags) go build -modfile=build/desktop.mod -tags '$(TAGS),smoke' -trimpath -o build/secure-chat-smoke .
 	build/secure-chat-smoke
 
 .PHONY: package

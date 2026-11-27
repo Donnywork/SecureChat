@@ -36,3 +36,22 @@ shutil.copyfile('go.mod', 'build/desktop.mod')
 shutil.copyfile('go.sum', 'build/desktop.sum')
 subprocess.run(['go', 'mod', 'edit', '-modfile=build/desktop.mod',
                 f'-replace=github.com/wailsapp/wails/v2={local}'], check=True)
+
+if subprocess.check_output(['go', 'env', 'GOOS'], text=True).strip() == 'windows':
+    name = 'github.com/wailsapp/go-webview2'
+    subprocess.run(['go', 'mod', 'download', name], check=True)
+    source = pathlib.Path(subprocess.check_output(['go', 'list', '-m', '-f', '{{.Dir}}', name], text=True).strip())
+    dst = output / source.name
+    if not dst.exists():
+        shutil.copytree(source, dst)
+    edge = dst / 'pkg/edge'
+    edge.chmod(0o755)
+    shutil.copyfile('packaging/private-controller.go.in', edge / 'private_controller_windows.go')
+    before = 'env.CreateCoreWebView2Controller(e.hwnd, e.controllerCompleted)'
+    text = (source / 'pkg/edge/chromium.go').read_text()
+    if text.count(before) != 1:
+        raise SystemExit('Review WebView2 controller integration after update')
+    chromium = edge / 'chromium.go'
+    chromium.chmod(0o644)
+    chromium.write_text(text.replace(before, 'env.createPrivateController(e.hwnd, e.controllerCompleted)'))
+    subprocess.run(['go', 'mod', 'edit', '-modfile=build/desktop.mod', f'-replace={name}={dst}'], check=True)

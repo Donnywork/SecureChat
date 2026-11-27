@@ -13,10 +13,30 @@ if [ ! -f "$archive" ]; then
     mv "$archive.part" "$archive"
 fi
 printf '%s  %s\n' "$sha" "$archive" | shasum -a 256 -c -
-if [ ! -f "$root/$name/Configure" ]; then
-    tar -xzf "$archive" -C "$root"
+source=$root/$name-sc1
+recipe=$(cat scripts/openssl-fixes.lock scripts/build-openssl.sh | shasum -a 256 | cut -d ' ' -f 1)
+if [ ! -f "$source/.recipe" ] || [ "$(cat "$source/.recipe")" != "$recipe" ]; then
+    stage=$(mktemp -d "$root/openssl-src.XXXXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    tar -xzf "$archive" -C "$stage"
+    mkdir -p "$root/downloads/openssl-fixes"
+    while read -r advisory commit digest; do
+        fix=$root/downloads/openssl-fixes/$commit
+        if [ ! -f "$fix" ]; then
+            curl -fL --retry 3 "https://github.com/openssl/openssl/commit/$commit.diff" -o "$fix.part"
+            mv "$fix.part" "$fix"
+        fi
+        printf '%s  %s\n' "$digest" "$fix" | shasum -a 256 -c -
+        # The QUIC API integration test in the 124709 fix depends on an
+        # unreleased test harness. Apply all implementation and unit-test hunks.
+        awk '/^diff --git / { include = ($3 != "a/test/quicapitest.c") } include' "$fix" >"$stage/fix.diff"
+        (cd "$stage/$name" && patch --batch -F 0 -p1 <"$stage/fix.diff")
+    done < scripts/openssl-fixes.lock
+    printf '%s\n' "$recipe" >"$stage/$name/.recipe"
+    if [ -d "$source" ]; then mv "$source" "$stage/previous-build"; fi
+    mv "$stage/$name" "$source"
 fi
-cd "$root/$name"
+cd "$source"
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) target=darwin64-arm64-cc ;;
     Darwin-x86_64) target=darwin64-x86_64-cc ;;
