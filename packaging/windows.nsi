@@ -9,7 +9,7 @@ Section
   SetOutPath "$INSTDIR"
   File /oname=secure-chat.exe "..\build\secure-chat"
   SetOutPath "$INSTDIR\notices"
-  File "..\build\notices\*.txt"
+  File "..\build\$%SC_PACKAGE_STAGE%\notices\*.txt"
   CreateShortcut "$SMPROGRAMS\Secure Chat.lnk" "$INSTDIR\secure-chat.exe"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 SectionEnd

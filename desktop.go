@@ -24,7 +24,7 @@ type Desktop struct {
 	identityFolder string // Last folder the user selected in the native folder chooser.
 	pickFolder     func(context.Context, rt.OpenDialogOptions) (string, error)
 	pickFiles      func(context.Context, rt.OpenDialogOptions) ([]string, error)
-	saveMessages   func(context.Context, rt.SaveDialogOptions) (string, error)
+	saveDialog     func(context.Context, rt.SaveDialogOptions) (string, error)
 	session        *chat.Chat
 	active         string
 	last           time.Time
@@ -255,9 +255,13 @@ func (d *Desktop) Estimate(s chat.Selection) (chat.Summary, error) {
 }
 func (d *Desktop) Backup(password string, s chat.Selection) error {
 	return d.with(func(c *chat.Chat) error {
+		path, err := d.savePath("Export encrypted backup", "backup-"+time.Now().Format("2006-01-02")+".pqbackup")
+		if err != nil {
+			return err
+		}
 		ctx, end := d.job()
 		defer end()
-		return d.save("backup-"+time.Now().Format("2006-01-02")+".pqbackup", func(w io.Writer) error { return c.Backup(ctx, password, s, w, d.progress()) })
+		return saveOutsideProfiles(d.dataRoot, path, func(w io.Writer) error { return c.Backup(ctx, password, s, w, d.progress()) })
 	})
 }
 func (d *Desktop) ReviewRestore(password string) (chat.Summary, error) {

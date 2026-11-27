@@ -25,15 +25,27 @@ var errCancel = errors.New("cancelled")
 
 const maxArmor = 16 << 20
 
-func (d *Desktop) save(name string, write func(io.Writer) error) error {
-	path, err := rt.SaveFileDialog(d.ctx, rt.SaveDialogOptions{Title: "Save file", DefaultFilename: name, CanCreateDirectories: true})
-	if err != nil {
-		return err
+// Called inside with. A native dialog can outlive its session or conversation.
+func (d *Desktop) pickUnlocked(pick func() (string, error)) (path string, err error) {
+	session, active := d.session, d.active
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		if d.session != session || d.active != active {
+			path, err = "", errCancel
+		}
+	}()
+	return pick()
+}
+
+func (d *Desktop) savePath(title, name string) (string, error) {
+	path, err := d.pickUnlocked(func() (string, error) {
+		return d.saveDialog(d.ctx, rt.SaveDialogOptions{Title: title, DefaultFilename: name, CanCreateDirectories: true})
+	})
+	if err == nil && path == "" {
+		err = errCancel
 	}
-	if path == "" {
-		return errCancel
-	}
-	return saveOutsideProfiles(d.dataRoot, path, write)
+	return path, err
 }
 
 func saveOutsideProfiles(dataRoot, path string, write func(io.Writer) error) error {
@@ -68,7 +80,9 @@ func (d *Desktop) ChooseIdentityFolder() (string, error) {
 		if start == "" {
 			start = filepath.Dir(d.exchangeDir)
 		}
-		chosen, err := d.pickFolder(d.ctx, rt.OpenDialogOptions{Title: "Choose a folder for your public identity", DefaultDirectory: start, CanCreateDirectories: true})
+		chosen, err := d.pickUnlocked(func() (string, error) {
+			return d.pickFolder(d.ctx, rt.OpenDialogOptions{Title: "Choose a folder for your public identity", DefaultDirectory: start, CanCreateDirectories: true})
+		})
 		if err == nil && chosen != "" {
 			d.identityFolder = chosen
 			folder = chosen
@@ -127,6 +141,20 @@ func (d *Desktop) ExportSelection(contact string, ids []string, copyText bool) (
 		if d.active != contact {
 			return errors.New("select the intended conversation first")
 		}
+		if !copyText {
+			if len(ids) == 0 || len(ids) > chat.MaxBatchMessages || !vault.ValidID(ids[0]) {
+				return errors.New("invalid message selection")
+			}
+			name := "message-" + ids[0] + ".pqmsg"
+			if len(ids) > 1 {
+				name = "messages-" + vault.RandomID() + ".pqbatch"
+			}
+			var err error
+			path, err = d.savePath("Export encrypted messages", name)
+			if err != nil {
+				return err
+			}
+		}
 		return c.ExportMessages(contact, ids, func(blobs []string) error {
 			if copyText {
 				if len(blobs) != 1 {
@@ -145,18 +173,6 @@ func (d *Desktop) ExportSelection(contact string, ids []string, copyText bool) (
 					return err
 				}
 				return rt.ClipboardSetText(d.ctx, string(pem.EncodeToMemory(&pem.Block{Type: "PQ MESSAGE", Bytes: buf.Bytes()})))
-			}
-			name := "message-" + ids[0] + ".pqmsg"
-			if len(ids) > 1 {
-				name = "messages-" + vault.RandomID() + ".pqbatch"
-			}
-			var err error
-			path, err = d.saveMessages(d.ctx, rt.SaveDialogOptions{Title: "Export encrypted messages", DefaultFilename: name, CanCreateDirectories: true})
-			if err != nil {
-				return err
-			}
-			if path == "" {
-				return errCancel
 			}
 			return saveOutsideProfiles(d.dataRoot, path, func(w io.Writer) error { return writeMessages(c, blobs, w) })
 		})
@@ -377,26 +393,37 @@ func (d *Desktop) Decide(id string, accept bool) error {
 		if index < 0 {
 			return errors.New("approval expired")
 		}
-		p := d.pending[index]
+		p := &d.pending[index]
+		if accept {
+			if err := c.Accept(p.bundle); err != nil {
+				return err
+			}
+		}
+		var firstErr error
+		retry := p.blobs[:0]
+		for _, blob := range p.blobs {
+			if accept {
+				var b bytes.Buffer
+				err := c.Vault.ReadBlob(blob, &b)
+				if err == nil {
+					_, err = c.Receive(b.Bytes())
+				}
+				if err != nil {
+					retry = append(retry, blob)
+					if firstErr == nil {
+						firstErr = err
+					}
+					continue
+				}
+				p.bytes -= int64(b.Len())
+			}
+			os.Remove(filepath.Join(c.Vault.Dir, "files", blob))
+		}
+		if len(retry) > 0 {
+			p.blobs = retry
+			return fmt.Errorf("%d message(s) pending retry: %w", len(retry), firstErr)
+		}
 		d.pending = slices.Delete(d.pending, index, index+1)
-		for _, blob := range p.blobs {
-			defer os.Remove(filepath.Join(c.Vault.Dir, "files", blob))
-		}
-		if !accept {
-			return nil
-		}
-		if err := c.Accept(p.bundle); err != nil {
-			return err
-		}
-		for _, blob := range p.blobs {
-			var b bytes.Buffer
-			if err := c.Vault.ReadBlob(blob, &b); err != nil {
-				return err
-			}
-			if _, err := c.Receive(b.Bytes()); err != nil {
-				return err
-			}
-		}
 		return nil
 	})
 }
@@ -423,7 +450,11 @@ func (d *Desktop) SaveAttachment(blob string) error {
 		if err != nil {
 			return err
 		}
-		return d.save(f.Name, func(w io.Writer) error { return c.Vault.ReadBlob(blob, w) })
+		path, err := d.savePath("Save file", f.Name)
+		if err != nil {
+			return err
+		}
+		return saveOutsideProfiles(d.dataRoot, path, func(w io.Writer) error { return c.Vault.ReadBlob(blob, w) })
 	})
 }
 func (d *Desktop) Preview(blob string) (string, error) {

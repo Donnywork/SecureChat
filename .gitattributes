@@ -1,0 +1,2 @@
+*.sh text eol=lf
+scripts/openssl-fixes.lock text eol=lf

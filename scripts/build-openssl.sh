@@ -15,9 +15,9 @@ fi
 printf '%s  %s\n' "$sha" "$archive" | shasum -a 256 -c -
 source=$root/$name-sc1
 recipe=$(cat scripts/openssl-fixes.lock scripts/build-openssl.sh | shasum -a 256 | cut -d ' ' -f 1)
+stage=$(mktemp -d "$root/openssl-src.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
 if [ ! -f "$source/.recipe" ] || [ "$(cat "$source/.recipe")" != "$recipe" ]; then
-    stage=$(mktemp -d "$root/openssl-src.XXXXXXXX")
-    trap 'rm -rf "$stage"' EXIT
     tar -xzf "$archive" -C "$stage"
     mkdir -p "$root/downloads/openssl-fixes"
     while read -r advisory commit digest; do
@@ -45,6 +45,10 @@ case "$(uname -s)-$(uname -m)" in
     MINGW*-x86_64|MSYS*-x86_64) target=mingw64 ;;
     *) echo 'Unsupported build host' >&2; exit 1 ;;
 esac
-./Configure "$target" --prefix="$root/native" --libdir=lib no-shared no-module no-dso no-legacy no-autoload-config
+# OpenSSL compiles its prefix into libcrypto. Keep local staging paths separate.
+prefix=/opt/secure-chat
+./Configure "$target" --prefix="$prefix" --libdir=lib no-shared no-module no-dso no-legacy no-autoload-config
 make -j"${JOBS:-8}"
-make install_sw
+make install_sw DESTDIR="$stage/install"
+mkdir -p "$root/native"
+cp -R "$stage/install$prefix/." "$root/native/"

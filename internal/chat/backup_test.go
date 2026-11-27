@@ -106,6 +106,34 @@ func TestBackupRestore(t *testing.T) {
 	}
 }
 
+func TestSelectiveBackupScopesDraftsAndKeepsEmptyConversation(t *testing.T) {
+	owner, chosen, other := person(t, "Owner"), person(t, "Chosen"), person(t, "Other")
+	must(t, owner.Accept(chosen.Bundle))
+	must(t, owner.Accept(other.Bundle))
+	must(t, owner.Trust(chosen.Self.ID, "Verified", chosen.Self.SignFP, chosen.Self.KEMFP))
+	must(t, owner.SetText(other.Self.ID, "unselected draft"))
+	must(t, owner.Attach(other.Self.ID, "file.txt", strings.NewReader("file"), 4))
+	s := Selection{Conversations: []string{chosen.Self.ID}, Drafts: true, Attachments: true}
+	var backup bytes.Buffer
+	must(t, owner.Backup(context.Background(), "test password", s, &backup, nil))
+	path := filepath.Join(t.TempDir(), "restored")
+	summary, err := Restore(context.Background(), path, "test password", &backup, nil)
+	must(t, err)
+	if summary.Contacts != 1 || summary.Drafts != 0 || summary.Files != 0 {
+		t.Fatal("unexpected selective backup contents", summary)
+	}
+	v, err := vault.Open(path, "test password")
+	must(t, err)
+	restored, err := Load(v)
+	must(t, err)
+	defer restored.Close()
+	contacts, err := restored.Contacts()
+	must(t, err)
+	if len(contacts) != 1 || contacts[0].ID != chosen.Self.ID || contacts[0].Trust != "Verified" {
+		t.Fatal("selected empty conversation lost its verified contact")
+	}
+}
+
 func TestBackupSelectionResourceLimit(t *testing.T) {
 	owner, small, large := person(t, "Owner"), person(t, "Small conversation"), person(t, "Large conversation")
 	must(t, owner.Accept(small.Bundle))

@@ -1,6 +1,7 @@
 """Collect notices from the locked runtime dependencies beside each package."""
 import json
 from pathlib import Path
+from shutil import which
 import subprocess
 import sys
 
@@ -24,10 +25,19 @@ collect(subprocess.check_output(['go', 'env', 'GOVERSION'], text=True).strip(),
         goroot if (goroot / 'LICENSE').is_file() else goroot.parent)
 modules = subprocess.check_output(['go', 'list', '-deps', '-tags', 'desktop,production,webkit2_41',
                                    '-f', '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}|{{.Dir}}{{end}}{{end}}', '.'], text=True)
+windows_notices = {
+    'github.com/wailsapp/wails/v2': ('internal/frontend/desktop/windows/winc', 'internal/go-common-file-dialog'),
+    'github.com/wailsapp/go-webview2': ('webviewloader',),
+} if subprocess.check_output(['go', 'env', 'GOOS'], text=True).strip() == 'windows' else {}
 for line in sorted(set(modules.splitlines()) - {''}):
     name, path = line.split('|')
     collect(name, Path(path))
-packages = json.loads(Path('frontend/package-lock.json').read_text())['packages']
-for path, package in packages.items():
-    if path and not any(package.get(flag) for flag in ('dev', 'optional', 'extraneous')):
-        collect(path + '@' + package['version'], Path('frontend', path))
+    for subdir in windows_notices.get(name.rsplit('@', 1)[0], ()):
+        collect(name + '/' + subdir, Path(path, subdir))
+licenses = json.loads(subprocess.check_output(
+    [which('pnpm') or 'pnpm', 'licenses', 'list', '--prod', '--no-optional', '--json'], cwd='frontend'))
+for packages in licenses.values():
+    for package in packages:
+        for path in map(Path, package['paths']):
+            version = json.loads((path / 'package.json').read_text(encoding='utf-8'))['version']
+            collect('node_modules/' + package['name'] + '@' + version, path)

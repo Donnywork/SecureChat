@@ -25,7 +25,7 @@ test: openssl sqlcipher
 
 .PHONY: frontend desktop smoke
 frontend:
-	cd frontend && npm ci --no-fund --no-audit && npm run build
+	cd frontend && pnpm install --frozen-lockfile && pnpm run build
 
 TAGS = desktop,production
 DESKTOP_LDFLAGS = -s -w

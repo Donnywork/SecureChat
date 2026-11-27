@@ -63,7 +63,7 @@ func init() {
 		identity := pem.EncodeToMemory(&pem.Block{Type: "PQ IDENTITY", Bytes: peer.session.Bundle})
 		bundlePath := filepath.Join(root, "roundtrip.pqbatch")
 		saveCount := 0
-		d.saveMessages = func(_ context.Context, opts rt.SaveDialogOptions) (string, error) {
+		d.saveDialog = func(_ context.Context, opts rt.SaveDialogOptions) (string, error) {
 			saveCount++
 			if filepath.Ext(opts.DefaultFilename) != ".pqbatch" {
 				return "", fmt.Errorf("expected multi-message file")

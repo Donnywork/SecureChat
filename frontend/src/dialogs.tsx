@@ -59,7 +59,8 @@ export function Backup({
     <section>
       <p>
         Your identity and private keys are included. Each selected conversation
-        includes its contact and historical keys.
+        includes its contact and historical keys. Drafts and attachments follow
+        the conversation selection.
       </p>
       <fieldset disabled={busy} className="backup-options">
         <legend>Include in backup</legend>

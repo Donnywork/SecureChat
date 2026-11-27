@@ -14,7 +14,7 @@ Secure Chat is an offline desktop app for exchanging signed and encrypted messag
 
 ## Build and run
 
-Use Go 1.27.3 with CGO, Node 24.22.3 and npm, Python 3, a C compiler, make, Perl, curl, patch, tar, and shasum. The initial build downloads and verifies dependencies. Subsequent app launches work offline. On macOS install Xcode Command Line Tools. On Ubuntu install `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev tcl-dev`. The Windows recipe uses MSYS2 UCRT64, GNU make, GCC, Tcl, and NSIS.
+Use Go 1.27.3 with CGO, Node 24.22.3 and pnpm 11.21.0 (`corepack enable pnpm`), Python 3, a C compiler, make, Perl, curl, patch, tar, and shasum. The initial build downloads and verifies dependencies. Subsequent app launches work offline. On macOS install Xcode Command Line Tools. On Ubuntu install `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev tcl-dev`. The Windows recipe uses MSYS2 UCRT64, GNU make, GCC, Tcl, and NSIS.
 
 ```sh
 make desktop
@@ -48,13 +48,7 @@ The native exchange test checks bidirectional CLI interoperability and rejection
 
 The mixed-file test routes envelopes from two contacts in one batch, reports a damaged file and a duplicate, and verifies empty, text, PNG, document, and DER certificate attachments byte for byte. The restore tests check contact pins, preserved draft and theme selections, and rejection of tampered or internally inconsistent backups.
 
-The macOS package reports source revision `bf8b4fc` and includes the compact sidebar header, local chat posts and multi-message export. The Linux and Windows packages report `442f1d2` and use a single vault per user. All three executables report clean source trees in their Go build information. The macOS ARM64 build output measured 16,922,098 bytes. The signed executable inside the DMG measured 16,841,856 bytes.
-
-| Local package | Bytes | SHA-256 |
-| --- | ---: | --- |
-| `SecureChat-macos-arm64.dmg` | 8,051,938 | `6247de22b485885c373305e487895eaf4b282a42ab0cbf4eb03f873c6db678fb` |
-| `secure-chat_0.1.0_arm64.deb` | 6,446,116 | `27169997d2204a71abbf1ec36cc96b8671b8ab7d147f752698e97930c99e16ce` |
-| `SecureChat-windows-x64.exe` | 7,983,051 | `d4a95f6a4c8c9b871392dfcfe82178801ef7bf3a0c0fd47d1947ea604dfe3054` |
+Each installer has a matching `.sha256` file in `build/packages/`. Use `go version -m` on the unpacked executable to inspect its source revision and working-tree status.
 
 On an Apple M5 Pro with 48 GiB RAM, the 1 GiB Go attachment exchange took 14.53 seconds, about 70 MiB/s end to end. The receiver verified the original file digest. Maximum resident memory was 11,106,025,472 bytes. The standalone CLI round trip took 13.09 seconds and peaked at 6,197,051,392 bytes. Definite-length CMS DER buffers large inputs. Operations run serially, with a 1 GiB total attachment limit. Tink streams local file and backup encryption in 1 MiB segments. The backup manifest limit is 64 MiB. The Argon2id benchmark measured 33 ms for 64 MiB, three passes and four lanes on this host.
 
@@ -62,4 +56,4 @@ On an Apple M5 Pro with 48 GiB RAM, the 1 GiB Go attachment exchange took 14.53 
 
 The build uses the official OpenSSL 4.1.0 release archive with all twelve upstream implementation fixes listed for 4.1 through November 24, 2026. Each fix has a pinned upstream commit and SHA-256 digest. One later QUIC API integration-test hunk depends on an unreleased test harness. The pinned release suite plus applicable upstream unit-test changes passed 3,209 tests. OpenSSL scheduled 4.1.1 for December 1. On upgrade, replace the release pin, retire superseded patches, rebuild both native libraries, and repeat the CMS and packaging checks. [Patch manifest](scripts/openssl-fixes.lock) · [OpenSSL advisories](https://openssl-library.org/news/vulnerabilities-4.1/) · [Official releases](https://openssl-library.org/source/)
 
-The remaining dependency versions and integrity hashes are in `go.mod`, `go.sum`, `frontend/package-lock.json`, and `scripts/build-sqlcipher.sh`. Review security advisories and the small WebView privacy integrations when updating dependencies. [Threat model and architecture](docs/architecture.md) · [Wire profile](docs/formats.md) · [Project requirements](project.md)
+The remaining dependency versions and integrity hashes are in `go.mod`, `go.sum`, `frontend/pnpm-lock.yaml`, and `scripts/build-sqlcipher.sh`. Review security advisories and the small WebView privacy integrations when updating dependencies. [Threat model and architecture](docs/architecture.md) · [Wire profile](docs/formats.md) · [Project requirements](project.md)

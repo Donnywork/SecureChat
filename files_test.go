@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"errors"
 	"image"
 	"image/png"
 	"io"
@@ -16,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	rt "github.com/wailsapp/wails/v2/pkg/runtime"
 	"securechat/internal/chat"
 	"securechat/internal/vault"
 )
@@ -100,15 +103,7 @@ func TestMixedFileDrop(t *testing.T) {
 		if err := sender.SetText(bob.Self.ID, sender.Self.Name); err != nil {
 			t.Fatal(err)
 		}
-		id, err := sender.Prepare(bob.Self.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out bytes.Buffer
-		if err := sender.Export(id, func(blob string) error { return sender.Vault.ReadBlob(blob, &out) }); err != nil {
-			t.Fatal(err)
-		}
-		return write(name, out.Bytes())
+		return write(name, postEnvelope(t, sender, bob.Self.ID))
 	}
 	first, other := packet(alice, "message.pqmsg"), packet(carol, "opaque.bin")
 	var picture bytes.Buffer
@@ -168,15 +163,7 @@ func TestMixedFileDrop(t *testing.T) {
 	if result := attachFiles(bob, alice.Self.ID, selected); result != "Attached 2 of 2" {
 		t.Fatal(result)
 	}
-	id, err := bob.Prepare(alice.Self.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	if err := bob.Export(id, func(blob string) error { return bob.Vault.ReadBlob(blob, &out) }); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := alice.Receive(out.Bytes()); err != nil {
+	if _, err := alice.Receive(postEnvelope(t, bob, alice.Self.ID)); err != nil {
 		t.Fatal(err)
 	}
 	m, err := alice.Messages(bob.Self.ID)
@@ -188,5 +175,100 @@ func TestMixedFileDrop(t *testing.T) {
 		if err := alice.Vault.ReadBlob(f.Blob, &restored); err != nil || f.Name != files[i].name || !bytes.Equal(restored.Bytes(), files[i].data) {
 			t.Fatal("attachment changed", i, err)
 		}
+	}
+}
+
+func postEnvelope(t *testing.T, sender *chat.Chat, peer string) []byte {
+	t.Helper()
+	if err := sender.Post(peer); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := sender.Messages(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err = sender.ExportMessages(peer, []string{rows[len(rows)-1].ID}, func(blobs []string) error {
+		return sender.Vault.ReadBlob(blobs[0], &out)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func TestApprovalRetriesOnlyFailedMessages(t *testing.T) {
+	newDesktop := func(name string) *Desktop {
+		d := &Desktop{path: filepath.Join(t.TempDir(), "vault")}
+		if err := d.Open(name, "test password", "test password", true); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(d.closeSession)
+		return d
+	}
+	sender, recipient := newDesktop("Sender").session, newDesktop("Recipient")
+	peer := recipient.session.Self.ID
+	if err := sender.Accept(recipient.session.Bundle); err != nil {
+		t.Fatal(err)
+	}
+	var firstSize int
+	for _, text := range []string{"first", "second"} {
+		if err := sender.SetText(peer, text); err != nil {
+			t.Fatal(err)
+		}
+		envelope := postEnvelope(t, sender, peer)
+		if firstSize == 0 {
+			firstSize = len(envelope)
+		}
+		if _, err := recipient.receiveEnvelope(recipient.session, envelope); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := recipient.pending[0]
+	firstID := p.blobs[0]
+	first := filepath.Join(recipient.path, "files", firstID)
+	if err := os.Rename(first, first+".unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if err := recipient.Decide(p.Token, true); err == nil {
+		t.Fatal("expected retryable approval error")
+	}
+	if len(recipient.pending) != 1 || !slices.Equal(recipient.pending[0].blobs, []string{firstID}) || recipient.pending[0].bytes != int64(firstSize) {
+		t.Fatal("failed message was not retained independently")
+	}
+	if err := os.Rename(first+".unavailable", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := recipient.Decide(p.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := recipient.session.Messages(sender.Self.ID)
+	if err != nil || len(rows) != 2 || len(recipient.pending) != 0 {
+		t.Fatal("approval retry lost a message", err)
+	}
+}
+
+func TestSaveDialogCanOutliveSession(t *testing.T) {
+	d := &Desktop{path: filepath.Join(t.TempDir(), "vault")}
+	if err := d.Open("Owner", "test password", "test password", true); err != nil {
+		t.Fatal(err)
+	}
+	defer d.closeSession()
+	output := filepath.Join(t.TempDir(), "backup.pqbackup")
+	d.saveDialog = func(context.Context, rt.SaveDialogOptions) (string, error) {
+		if !d.mu.TryLock() {
+			t.Fatal("dialog blocks the inactivity timer")
+		}
+		d.closeSession()
+		d.mu.Unlock()
+		// Reopening the same vault must not authorize the previous session's dialog.
+		return output, d.Open("", "test password", "", false)
+	}
+	err := d.Backup("test password", chat.Selection{All: true})
+	if !errors.Is(err, errCancel) {
+		t.Fatal("stale dialog was not cancelled", err)
+	}
+	if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("stale dialog published a backup", err)
 	}
 }

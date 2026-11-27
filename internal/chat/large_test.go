@@ -26,11 +26,12 @@ func TestGiBAttachment(t *testing.T) {
 	must(t, err)
 	original := sha256.New()
 	must(t, a.Attach(b.Self.ID, "synthetic.bin", io.TeeReader(f, original), vault.MaxAttachment))
-	id, err := a.Prepare(b.Self.ID)
+	must(t, a.Post(b.Self.ID))
+	messages, err := a.Messages(b.Self.ID)
 	must(t, err)
 	path := filepath.Join(dir, "test.pqmsg")
-	must(t, a.Export(id, func(blob string) error {
-		return vault.Atomic(path, func(w io.Writer) error { return a.Vault.ReadBlob(blob, w) })
+	must(t, a.ExportMessages(b.Self.ID, []string{messages[0].ID}, func(blobs []string) error {
+		return vault.Atomic(path, func(w io.Writer) error { return a.Vault.ReadBlob(blobs[0], w) })
 	}))
 	packet, err := os.ReadFile(path)
 	must(t, err)
@@ -39,7 +40,7 @@ func TestGiBAttachment(t *testing.T) {
 	if result.Status != "Imported" {
 		t.Fatal(result.Status)
 	}
-	messages, err := b.Messages(a.Self.ID)
+	messages, err = b.Messages(a.Self.ID)
 	must(t, err)
 	received := sha256.New()
 	must(t, b.Vault.ReadBlob(messages[0].Files[0].Blob, received))

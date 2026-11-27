@@ -128,7 +128,6 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 		selected[id] = true
 	}
 	files := map[string]bool{}
-	needed := map[string]bool{}
 	addFile := func(id string) error {
 		if !vault.ValidID(id) {
 			return errors.New("invalid stored file identifier")
@@ -155,8 +154,6 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 		return nil
 	}
 	err = c.scanBackupRows("messages", "contact", "contact,created,sender,id", s.All, selected, func(r [][]byte) error {
-		contact := string(r[2])
-		needed[contact] = true
 		var m Message
 		if err := decode(r[5], &m); err != nil {
 			return err
@@ -184,7 +181,7 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 		return b, summary, err
 	}
 	if s.Drafts {
-		err := c.scanBackupRows("drafts", "", "contact", true, nil, func(r [][]byte) error {
+		err := c.scanBackupRows("drafts", "contact", "contact", s.All, selected, func(r [][]byte) error {
 			var d Draft
 			if err := decode(r[1], &d); err != nil {
 				return err
@@ -192,7 +189,7 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 			if err := include(d.Files); err != nil {
 				return err
 			}
-			if !s.All && !selected[string(r[0])] || (!s.Attachments && len(d.Files) > 0) {
+			if !s.Attachments && len(d.Files) > 0 {
 				d.Prepared = ""
 			}
 			body, err := json.Marshal(d)
@@ -200,7 +197,6 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 				return err
 			}
 			r[1] = body
-			needed[string(r[0])] = true
 			return addRow(&b.Drafts, &summary.Drafts, r)
 		})
 		if err != nil {
@@ -213,7 +209,7 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 		dest        *[][][]byte
 		count       *int
 	}{{"contacts", "id", &b.Contacts, &summary.Contacts}, {"history", "id,sign_fp,kem_fp", &b.History, &historyCount}} {
-		err := c.scanBackupRows(table.name, "id", table.order, s.Contacts, needed, func(r [][]byte) error { return addRow(table.dest, table.count, r) })
+		err := c.scanBackupRows(table.name, "id", table.order, s.Contacts || s.All, selected, func(r [][]byte) error { return addRow(table.dest, table.count, r) })
 		if err != nil {
 			return b, summary, err
 		}

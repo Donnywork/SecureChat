@@ -129,44 +129,32 @@ func (c *Chat) insert(contact string, m Message, sum [32]byte, env string, fresh
 	return c.Vault.DB.Exec("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?)", m.Sender, m.ID, contact, m.Created, sum[:], raw, env, fresh)
 }
 
-func (c *Chat) Prepare(id string) (string, error) {
-	return c.prepare(id, false)
-}
-
 // Post places the encrypted message in the conversation and clears its composer
 // in the same transaction. Publishing an exchange file is a later action.
 func (c *Chat) Post(id string) error {
-	_, err := c.prepare(id, true)
-	return err
-}
-
-func (c *Chat) prepare(id string, post bool) (string, error) {
 	contact, bundle, err := c.contact(id)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if contact.Trust != "Verified" && contact.Trust != "Unverified" {
-		return "", errors.New("contact is unavailable for encryption")
+		return errors.New("contact is unavailable for encryption")
 	}
 	i, pinned, err := InspectIdentity(bundle)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if pinned.ID != id || pinned.SignFP != contact.SignFP || pinned.KEMFP != contact.KEMFP {
-		return "", errors.New("stored contact fingerprints do not match the signed identity")
+		return errors.New("stored contact fingerprints do not match the signed identity")
 	}
 	d, err := c.Draft(id)
 	if err != nil {
-		return "", err
+		return err
 	}
-	if d.Prepared != "" {
-		if post { // A previous release may already have encrypted this draft.
-			return d.Prepared, c.Vault.DB.Exec("DELETE FROM drafts WHERE contact=?", id)
-		}
-		return d.Prepared, nil
+	if d.Prepared != "" { // A previous release already added this message to the timeline.
+		return c.Vault.DB.Exec("DELETE FROM drafts WHERE contact=?", id)
 	}
 	if len(d.Files) == 0 && d.Text == "" {
-		return "", errors.New("write a message or add a file")
+		return errors.New("write a message or add a file")
 	}
 	m := manifest{Version: 1, ID: vault.RandomID(), Sender: c.Self.ID, SignFP: c.Self.SignFP, Identity: c.Bundle, Recipient: id, KEMFP: contact.KEMFP, Created: timestamp(), Text: d.Text, Attachments: []FileInfo{}}
 	for _, f := range d.Files {
@@ -174,42 +162,24 @@ func (c *Chat) prepare(id string, post bool) (string, error) {
 	}
 	raw, err := pack(m, func(i int, w io.Writer) error { return c.Vault.ReadBlob(d.Files[i].Blob, w) })
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer clear(raw)
 	envelope, err := pq.Seal(c.keys, i.KEM, raw)
 	if err != nil {
-		return "", err
+		return err
 	}
 	blob, _, err := c.Vault.PutBlob(bytes.NewReader(envelope))
 	if err != nil {
-		return "", err
+		return err
 	}
 	msg := Message{ID: m.ID, Sender: m.Sender, Created: m.Created, Text: m.Text, Files: d.Files, State: "Encrypted", SignFP: m.SignFP}
-	d.Prepared = m.ID
-	err = c.Vault.DB.Transaction(func() error {
+	return c.Vault.DB.Transaction(func() error {
 		if err := c.insert(id, msg, sha256.Sum256(raw), blob, 0); err != nil {
 			return err
 		}
-		if post {
-			return c.Vault.DB.Exec("DELETE FROM drafts WHERE contact=?", id)
-		}
-		return c.saveDraft(id, d)
+		return c.Vault.DB.Exec("DELETE FROM drafts WHERE contact=?", id)
 	})
-	return m.ID, err
-}
-
-// Export commits the local timestamp after the caller has durably published
-// the file or placed its armor on the clipboard. A retry uses the same bytes.
-func (c *Chat) Export(id string, save func(blob string) error) error {
-	rows, err := c.Vault.DB.Query("SELECT contact FROM messages WHERE sender=? AND id=?", c.Self.ID, id)
-	if err != nil {
-		return err
-	}
-	if len(rows) != 1 {
-		return errors.New("complete envelope unavailable")
-	}
-	return c.ExportMessages(string(rows[0][0]), []string{id}, func(blobs []string) error { return save(blobs[0]) })
 }
 
 func (c *Chat) Receive(env []byte) (Result, error) {

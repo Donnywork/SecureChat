@@ -6,7 +6,7 @@ import subprocess
 subprocess.run(['go', 'mod', 'download', 'github.com/wailsapp/wails/v2'], check=True)
 root = pathlib.Path(subprocess.check_output(
     ['go', 'list', '-m', '-f', '{{.Dir}}', 'github.com/wailsapp/wails/v2'], text=True).strip())
-output = pathlib.Path('build/webview').resolve()
+output = pathlib.Path('build/webview')
 output.mkdir(exist_ok=True)
 local = output / root.name
 if not local.exists():
@@ -47,22 +47,22 @@ for platform in ('darwin', 'linux'):
         'if len(msg.message) > 0 && msg.message[0] != \'D\' { f.processMessage(msg.message) }')]
 for name, replacements in changes.items():
     source = root / 'internal/frontend/desktop' / name
-    text = source.read_text()
+    text = source.read_text(encoding='utf-8')
     if name == 'linux/window.c':
         start = text.index('char *droppedFiles = NULL;')
         end = text.index('// WebView\n', start)
-        text = text[:start] + pathlib.Path('packaging/gtk-file-drop.c.in').read_text() + text[end:]
+        text = text[:start] + pathlib.Path('packaging/gtk-file-drop.c.in').read_text(encoding='utf-8') + text[end:]
     for before, after in replacements:
         if text.count(before) != 1:
             raise SystemExit(f'Review WebView integration after Wails update: {name}')
         text = text.replace(before, after)
     patched = local / source.relative_to(root)
     patched.chmod(0o644)
-    patched.write_text(text)
+    patched.write_text(text, encoding='utf-8')
 shutil.copyfile('go.mod', 'build/desktop.mod')
 shutil.copyfile('go.sum', 'build/desktop.sum')
 subprocess.run(['go', 'mod', 'edit', '-modfile=build/desktop.mod',
-                f'-replace=github.com/wailsapp/wails/v2={local}'], check=True)
+                f'-replace=github.com/wailsapp/wails/v2=./{local.as_posix()}'], check=True)
 
 if subprocess.check_output(['go', 'env', 'GOOS'], text=True).strip() == 'windows':
     name = 'github.com/wailsapp/go-webview2'
@@ -75,10 +75,10 @@ if subprocess.check_output(['go', 'env', 'GOOS'], text=True).strip() == 'windows
     edge.chmod(0o755)
     shutil.copyfile('packaging/private-controller.go.in', edge / 'private_controller_windows.go')
     before = 'env.CreateCoreWebView2Controller(e.hwnd, e.controllerCompleted)'
-    text = (source / 'pkg/edge/chromium.go').read_text()
+    text = (source / 'pkg/edge/chromium.go').read_text(encoding='utf-8')
     if text.count(before) != 1:
         raise SystemExit('Review WebView2 controller integration after update')
     chromium = edge / 'chromium.go'
     chromium.chmod(0o644)
-    chromium.write_text(text.replace(before, 'env.createPrivateController(e.hwnd, e.controllerCompleted)'))
-    subprocess.run(['go', 'mod', 'edit', '-modfile=build/desktop.mod', f'-replace={name}={dst}'], check=True)
+    chromium.write_text(text.replace(before, 'env.createPrivateController(e.hwnd, e.controllerCompleted)'), encoding='utf-8')
+    subprocess.run(['go', 'mod', 'edit', '-modfile=build/desktop.mod', f'-replace={name}=./{dst.as_posix()}'], check=True)

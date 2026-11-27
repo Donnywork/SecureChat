@@ -6,14 +6,15 @@ static void onNativeDrop(GtkWidget *widget, GdkDragContext *context, gint x, gin
     gchar **uris = gtk_selection_data_get_uris(selection);
     GString *message = g_string_new(NULL);
     g_string_append_printf(message, "DD:%d:%d:", x, y);
-    gboolean accepted = FALSE;
-    for (guint i = 0; uris && uris[i] && i < 128; ++i) {
+    // Pass one extra local path so the importer can report a truncated batch.
+    guint accepted = 0;
+    for (guint i = 0; uris && uris[i] && accepted < 129; ++i) {
         gchar *host = NULL;
         gchar *path = g_filename_from_uri(uris[i], &host, NULL);
         if ((!host || g_ascii_strcasecmp(host, "localhost") == 0) && path && !strchr(path, '\n')) {
             if (accepted) g_string_append_c(message, '\n');
             g_string_append(message, path);
-            accepted = TRUE;
+            ++accepted;
         }
         g_free(path);
         g_free(host);

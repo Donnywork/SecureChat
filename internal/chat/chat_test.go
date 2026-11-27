@@ -38,20 +38,41 @@ func send(t *testing.T, a, b *Chat, text string) []byte {
 	t.Helper()
 	must(t, a.SetText(b.Self.ID, text))
 	must(t, a.Attach(b.Self.ID, "document.bin", bytes.NewReader([]byte{0, 255}), 2))
-	id, err := a.Prepare(b.Self.ID)
+	must(t, a.Post(b.Self.ID))
+	rows, err := a.Messages(b.Self.ID)
 	must(t, err)
-	err = a.Export(id, func(string) error { return errors.New("cancel") })
+	ids := []string{rows[len(rows)-1].ID}
+	err = a.ExportMessages(b.Self.ID, ids, func([]string) error { return errors.New("cancel") })
 	if err == nil {
 		t.Fatal("failed export accepted")
 	}
-	draft, err := a.Draft(b.Self.ID)
+	rows, err = a.Messages(b.Self.ID)
 	must(t, err)
-	if draft.Text != text || draft.Prepared != id {
-		t.Fatal("lost draft")
+	if last := rows[len(rows)-1]; last.Text != text || last.Exported != "" {
+		t.Fatal("cancel changed queued message")
 	}
 	var out bytes.Buffer
-	must(t, a.Export(id, func(blob string) error { return a.Vault.ReadBlob(blob, &out) }))
+	must(t, a.ExportMessages(b.Self.ID, ids, func(blobs []string) error { return a.Vault.ReadBlob(blobs[0], &out) }))
 	return out.Bytes()
+}
+
+func TestPostPreviouslyPreparedDraft(t *testing.T) {
+	a, peer := person(t, "Sender"), person(t, "Recipient")
+	id := peer.Self.ID
+	must(t, a.Accept(peer.Bundle))
+	must(t, a.SetText(id, "already encrypted"))
+	must(t, a.Post(id))
+	rows, err := a.Messages(id)
+	must(t, err)
+	must(t, a.saveDraft(id, Draft{Text: rows[0].Text, Prepared: rows[0].ID}))
+	must(t, a.Post(id))
+	rows, err = a.Messages(id)
+	must(t, err)
+	d, err := a.Draft(id)
+	must(t, err)
+	if len(rows) != 1 || d.Prepared != "" || d.Text != "" {
+		t.Fatal("posting a legacy draft should clear it and keep the original message")
+	}
 }
 
 func TestExportSelectionIsScopedToRecipient(t *testing.T) {
