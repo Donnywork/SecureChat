@@ -3,6 +3,8 @@ package chat
 import (
 	"bytes"
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -17,8 +19,13 @@ func TestBackupRestore(t *testing.T) {
 	_, err := b.Receive(packet)
 	must(t, err)
 	_ = send(t, b, a, "reply")
+	must(t, b.Trust(a.Self.ID, "Verified", a.Self.SignFP, a.Self.KEMFP))
+	must(t, b.SetText(a.Self.ID, "unsent"))
+	must(t, b.Vault.DB.Exec("INSERT INTO settings VALUES ('theme','dark')"))
+	third := person(t, "Charlie")
+	must(t, b.Accept(third.Bundle))
 	for _, attachments := range []bool{true, false} {
-		s := Selection{Conversations: []string{a.Self.ID}, Attachments: attachments}
+		s := Selection{Conversations: []string{a.Self.ID}, Attachments: attachments, All: attachments, Contacts: attachments, Drafts: attachments, Settings: attachments}
 		var backup bytes.Buffer
 		must(t, b.Backup(context.Background(), "test password", s, &backup, nil))
 		p := filepath.Join(t.TempDir(), "restored")
@@ -30,15 +37,35 @@ func TestBackupRestore(t *testing.T) {
 		if err == nil {
 			t.Fatal("accepted truncated backup")
 		}
+		tampered := bytes.Clone(backup.Bytes())
+		tampered[len(tampered)/2] ^= 1
+		if _, err := Restore(context.Background(), p, "test password", bytes.NewReader(tampered), nil); err == nil {
+			t.Fatal("accepted modified backup")
+		}
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("failed restore published a vault", err)
+		}
 		summary, err := Restore(context.Background(), p, "test password", bytes.NewReader(backup.Bytes()), nil)
 		must(t, err)
-		if summary.Contacts != 1 || summary.Messages != 2 || !attachments && summary.Files != 0 {
+		if summary.Messages != 2 || !attachments && (summary.Files != 0 || summary.Contacts != 1 || summary.Drafts != 0) || attachments && (summary.Contacts != 2 || summary.Drafts != 1) {
 			t.Fatal(summary)
 		}
 		v, err := vault.Open(p, "test password")
 		must(t, err)
 		restored, err := Load(v)
 		must(t, err)
+		pin, _, err := restored.contact(a.Self.ID)
+		must(t, err)
+		if pin.Trust != "Verified" || pin.SignFP != a.Self.SignFP || restored.Self.ID != b.Self.ID {
+			t.Fatal("restored identity or trust changed")
+		}
+		draft, err := restored.Draft(a.Self.ID)
+		must(t, err)
+		theme, err := v.DB.Query("SELECT value FROM settings WHERE id='theme'")
+		must(t, err)
+		if attachments && (draft.Text != "unsent" || len(theme) != 1 || string(theme[0][0]) != "dark") || !attachments && (draft.Text != "" || len(theme) != 0) {
+			t.Fatal("selection did not preserve draft/settings policy")
+		}
 		r, err := restored.Receive(packet)
 		must(t, err)
 		if (attachments && r.Status != "Duplicate") || (!attachments && r.Status != "Attachments restored") {
