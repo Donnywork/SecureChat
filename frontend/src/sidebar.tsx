@@ -1,0 +1,135 @@
+import { useState } from "react";
+import { Menu, MenuItem } from "@mui/material";
+import {
+  Archive,
+  ChevronUp,
+  ContactRound,
+  Fingerprint,
+  Import,
+  LockKeyhole,
+  Search,
+  Settings2,
+  SquarePen,
+} from "lucide-react";
+import type { Contact } from "./api";
+
+export type Panel =
+  "Contacts" | "My identity" | "Import" | "Settings" | "Backup" | "";
+const profileActions = [
+  ["My identity", Fingerprint],
+  ["Contacts", ContactRound],
+  ["Settings", Settings2],
+  ["Backup", Archive],
+] as const;
+
+export function Sidebar({
+  self,
+  contacts,
+  active,
+  label,
+  choose,
+  open,
+  lock,
+  hidden,
+}: {
+  self: Contact;
+  contacts: Contact[];
+  active: string;
+  label: (c: Contact) => string;
+  choose: (id: string) => void;
+  open: (panel: Panel) => void;
+  lock: () => void;
+  hidden: boolean;
+}) {
+  const [query, search] = useState("");
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const visible = contacts.filter((c) =>
+    label(c).toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  return (
+    <aside id="chat-sidebar" hidden={hidden} aria-label="Workspace navigation">
+      <div className="brand">Secure Chat</div>
+      <div className="rail-actions">
+        <button onClick={() => open("Contacts")}>
+          <SquarePen />
+          New chat
+        </button>
+        <button onClick={() => open("Import")}>
+          <Import />
+          Import
+        </button>
+        <label className="rail-search">
+          <Search />
+          <input
+            type="search"
+            aria-label="Find conversation"
+            placeholder="Search chats"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+        </label>
+      </div>
+      <div className="rail-heading">Conversations</div>
+      <nav aria-label="Conversations">
+        {visible.map((c) => (
+          <button
+            key={c.id}
+            aria-current={active === c.id ? "page" : undefined}
+            onClick={() => choose(c.id)}
+          >
+            <span>{label(c)}</span>
+            {c.new > 0 && <small aria-label={`${c.new} unread`}>{c.new}</small>}
+          </button>
+        ))}
+        {!visible.length && (
+          <p className="no-matches">
+            {query ? "No matching chats" : "No chats yet"}
+          </p>
+        )}
+      </nav>
+      <button
+        className="profile-action"
+        aria-label="Profile menu"
+        aria-haspopup="menu"
+        aria-expanded={!!anchor}
+        onClick={(e) => setAnchor(e.currentTarget)}
+      >
+        <span className="profile-initial" aria-hidden="true">
+          {Array.from(self.name)[0]}
+        </span>
+        <span className="profile-name">{self.name}</span>
+        <ChevronUp size={16} />
+      </button>
+      <Menu
+        anchorEl={anchor}
+        open={!!anchor}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "top", horizontal: "left" }}
+        transformOrigin={{ vertical: "bottom", horizontal: "left" }}
+      >
+        {profileActions.map(([name, Icon]) => (
+          <MenuItem
+            key={name}
+            onClick={() => {
+              setAnchor(null);
+              open(name);
+            }}
+          >
+            <Icon size={16} />
+            {name}
+          </MenuItem>
+        ))}
+        <MenuItem
+          divider={false}
+          onClick={() => {
+            setAnchor(null);
+            lock();
+          }}
+        >
+          <LockKeyhole size={16} />
+          Lock vault
+        </MenuItem>
+      </Menu>
+    </aside>
+  );
+}

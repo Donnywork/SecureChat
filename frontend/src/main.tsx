@@ -18,13 +18,24 @@ import {
 } from "@mui/material";
 import Markdown from "react-markdown";
 import "@fontsource-variable/dm-sans/wght.css";
+import "@fontsource/dm-serif-text/latin-400.css";
+import {
+  ArrowUp,
+  ArrowUpFromLine,
+  FileText,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  ShieldCheck,
+  ShieldQuestionMark,
+} from "lucide-react";
 import "./style.css";
 import { api, size, type Contact, type View } from "./api";
 import { Backup, Fingerprints, Gate, Settings } from "./dialogs";
 import { IdentityPanel } from "./identity";
 import { MessageExport } from "./message-export";
 
-type Panel = "Contacts" | "My identity" | "Import" | "Settings" | "Backup" | "";
+import { Sidebar, type Panel } from "./sidebar";
 const localDate = (s: string) =>
   new Date(s).toLocaleDateString(undefined, {
     day: "numeric",
@@ -47,7 +58,7 @@ function App() {
   const [busy, work] = useState(false);
   const [cancellable, setCancellable] = useState(false);
   const [progress, count] = useState(0);
-  const [search, filter] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [paste, typePaste] = useState("");
   const [text, type] = useState("");
   const [contact, inspect] = useState<Contact>();
@@ -84,7 +95,6 @@ function App() {
     set(undefined);
     type("");
     open("");
-    filter("");
     typePaste("");
     inspect(undefined);
     image("");
@@ -199,11 +209,11 @@ function App() {
       createTheme({
         palette: {
           mode,
-          primary: { main: mode === "dark" ? "#b6c7fc" : "#344d91" },
+          primary: { main: mode === "dark" ? "#edeae2" : "#302f2c" },
           background:
             mode === "dark"
-              ? { default: "#17181c", paper: "#242529" }
-              : { default: "#fafafa", paper: "#ffffff" },
+              ? { default: "#252522", paper: "#2e2e2b" }
+              : { default: "#fbfaf7", paper: "#fffefa" },
         },
         typography: {
           fontFamily: '"DM Sans Variable",system-ui,sans-serif',
@@ -212,12 +222,22 @@ function App() {
         shape: { borderRadius: 10 },
         components: {
           MuiButton: { defaultProps: { disableElevation: true } },
+          MuiMenuItem: {
+            styleOverrides: { root: { gap: 12, fontSize: 14, minWidth: 176 } },
+          },
           MuiDialog: { styleOverrides: { paper: { borderRadius: 18 } } },
         },
       }),
     [mode],
   );
   const current = v?.contacts?.find((c) => c.id === v.active);
+  useLayoutEffect(() => {
+    const el = composerInput.current;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [text, current?.id, sidebarOpen]);
   const choose = (id: string) =>
     run(async (saveError) => {
       if (dirty.current && saveError)
@@ -321,81 +341,54 @@ function App() {
           <Gate key={v.phase} v={v} run={run} />
         ) : (
           <>
-            <aside>
-              <div className="brand">Secure Chat</div>
-              <Button variant="outlined" onClick={() => open("Contacts")}>
-                ＋ New chat
-              </Button>
-              <TextField
-                size="small"
-                label="Find conversation"
-                value={search}
-                onChange={(e) => filter(e.target.value)}
-              />
-              <div className="label">Conversations</div>
-              <nav aria-label="Conversations">
-                {search &&
-                  !contacts.some((c) =>
-                    c.name.toLowerCase().includes(search.toLowerCase()),
-                  ) && <p className="no-matches">No matching conversations</p>}
-                {contacts
-                  .filter((c) =>
-                    c.name.toLowerCase().includes(search.toLowerCase()),
-                  )
-                  .map((c) => (
-                    <button
-                      className={v.active === c.id ? "selected" : ""}
-                      aria-current={v.active === c.id ? "page" : undefined}
-                      key={c.id}
-                      onClick={() => choose(c.id)}
-                    >
-                      <b className="avatar">{c.name.slice(0, 1)}</b>
-                      <span>{contactLabel(c)}</span>
-                      {c.new > 0 && <small>{c.new}</small>}
-                    </button>
-                  ))}
-              </nav>
-              <footer>
-                {(
-                  [
-                    "Contacts",
-                    "My identity",
-                    "Import",
-                    "Settings",
-                    "Backup",
-                  ] as Panel[]
-                ).map((p) => (
-                  <button key={p} onClick={() => open(p)}>
-                    {p}
-                  </button>
-                ))}
-                <button onClick={() => run(() => api.Lock())}>
-                  Lock vault
-                </button>
-              </footer>
-            </aside>
+            <Sidebar
+              self={v.self}
+              contacts={contacts}
+              active={v.active}
+              label={contactLabel}
+              choose={choose}
+              open={open}
+              lock={() => run(() => api.Lock())}
+              hidden={!sidebarOpen}
+            />
             <main className="conversation">
               <header>
-                <div>
-                  <div className="label">
-                    {current ? "Conversation" : "Workspace"}
-                  </div>
+                <button
+                  className="icon-button sidebar-toggle"
+                  aria-label={
+                    sidebarOpen ? "Collapse sidebar" : "Expand sidebar"
+                  }
+                  title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+                  aria-controls="chat-sidebar"
+                  aria-expanded={sidebarOpen}
+                  onClick={() => setSidebarOpen(!sidebarOpen)}
+                >
+                  {sidebarOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
+                </button>
+                <div className="thread-title">
                   <h2 title={current?.name}>
-                    {current ? contactLabel(current) : "Conversations"}
+                    {current ? contactLabel(current) : "Workspace"}
                   </h2>
+                  {current && (
+                    <button
+                      className="trust-action"
+                      onClick={() => inspect(current)}
+                    >
+                      {current.trust === "Verified" ? (
+                        <ShieldCheck />
+                      ) : (
+                        <ShieldQuestionMark />
+                      )}
+                      {current.trust}
+                    </button>
+                  )}
                 </div>
-                {current && (
-                  <Chip
-                    size="small"
-                    label={current.trust}
-                    onClick={() => inspect(current)}
-                  />
-                )}
                 {current && (
                   <Button
                     className="export-action"
                     ref={exportAction}
-                    variant="outlined"
+                    variant="text"
+                    startIcon={<ArrowUpFromLine size={16} />}
                     disabled={busy || cannotSend || !outgoing.length}
                     onClick={() => {
                       setFailure("");
@@ -419,19 +412,28 @@ function App() {
                       ? "Select a contact in the sidebar to read or write messages."
                       : "Import a contact’s signed identity to exchange encrypted messages."}
                   </p>
-                  <Button variant="contained" onClick={() => open("Import")}>
-                    Import an identity
-                  </Button>
-                  <Button onClick={() => open("My identity")}>
-                    Share my identity
-                  </Button>
+                  <div className="empty-actions">
+                    <Button
+                      variant="contained"
+                      onClick={() =>
+                        open(contacts.length ? "Contacts" : "Import")
+                      }
+                    >
+                      {contacts.length
+                        ? "Choose contact"
+                        : "Import an identity"}
+                    </Button>
+                    <Button onClick={() => open("My identity")}>
+                      Share my identity
+                    </Button>
+                  </div>
                 </div>
               ) : (
                 <>
                   <div className="timeline" ref={timeline} onScroll={remember}>
                     {msgs.length === 0 && (
                       <div className="empty">
-                        <h2>A new conversation</h2>
+                        <h2>Message {current.name}</h2>
                         <p>
                           Add messages here, then export them together when
                           you’re ready.
@@ -448,9 +450,7 @@ function App() {
                             <div className="date">{date}</div>
                           )}
                           <article className={mine ? "mine" : ""}>
-                            <div className="by">
-                              {mine ? "You" : current.name} · {time(m.created)}
-                            </div>
+                            {!mine && <div className="by">{current.name}</div>}
                             <div className="bubble">
                               <Markdown
                                 skipHtml
@@ -478,6 +478,7 @@ function App() {
                               </Markdown>
                               {(m.files || []).map((f, j) => (
                                 <div className="file" key={j}>
+                                  <FileText size={17} aria-hidden="true" />
                                   <b>{f.name}</b>
                                   <small>{size(f.size)}</small>
                                   {f.blob ? (
@@ -508,6 +509,10 @@ function App() {
                               ))}
                             </div>
                             <div className="meta">
+                              <time dateTime={m.created}>
+                                {time(m.created)}
+                              </time>{" "}
+                              ·{" "}
                               {mine && !m.exported
                                 ? m.files?.some((f) => !f.blob)
                                   ? "Attachments omitted from backup"
@@ -566,25 +571,51 @@ function App() {
                         </div>
                       </div>
                     )}
-                    <textarea
-                      ref={composerInput}
-                      aria-label="Message"
-                      placeholder={`Message ${current.name}…`}
-                      value={text}
-                      readOnly={busy}
-                      onChange={(e) => edit(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (
-                          e.key === "Enter" &&
-                          !e.shiftKey &&
-                          !e.nativeEvent.isComposing &&
-                          e.nativeEvent.keyCode !== 229
-                        ) {
-                          e.preventDefault();
-                          if (canPost) post();
+                    <div className="composer-line">
+                      <button
+                        className="icon-button attach-action"
+                        title="Attach files…"
+                        aria-label="Attach files…"
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            const report = await api.AttachFiles(v.active);
+                            if (report) tell(report);
+                          })
                         }
-                      }}
-                    />
+                      >
+                        <Plus />
+                      </button>
+                      <textarea
+                        rows={1}
+                        ref={composerInput}
+                        aria-label="Message"
+                        placeholder={`Message ${current.name}…`}
+                        value={text}
+                        readOnly={busy}
+                        onChange={(e) => edit(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (
+                            e.key === "Enter" &&
+                            !e.shiftKey &&
+                            !e.nativeEvent.isComposing &&
+                            e.nativeEvent.keyCode !== 229
+                          ) {
+                            e.preventDefault();
+                            if (canPost) post();
+                          }
+                        }}
+                      />
+                      <button
+                        className="icon-button post-action"
+                        aria-label="Add to chat"
+                        title="Add to chat (Enter)"
+                        disabled={!canPost}
+                        onClick={post}
+                      >
+                        <ArrowUp />
+                      </button>
+                    </div>
                     {draftError && (
                       <Alert
                         severity="error"
@@ -618,27 +649,9 @@ function App() {
                         needed.
                       </p>
                     )}
-                    <div className="row composer-actions">
-                      <Button
-                        disabled={busy}
-                        onClick={() =>
-                          run(async () => {
-                            const result = await api.AttachFiles(v.active);
-                            if (result) tell(result);
-                          })
-                        }
-                      >
-                        Attach files…
-                      </Button>
-                      <span className="spacer" />
-                      <Button
-                        variant="contained"
-                        disabled={!canPost}
-                        onClick={post}
-                      >
-                        Add to chat
-                      </Button>
-                    </div>
+                  </div>
+                  <div className="composer-hint">
+                    Enter to add <span>·</span> Shift + Enter for a new line
                   </div>
                 </>
               )}

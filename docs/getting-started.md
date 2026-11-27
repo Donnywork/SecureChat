@@ -52,6 +52,8 @@ Linux stores the `SecureChat` directory under `$XDG_CONFIG_HOME`, or `~/.config`
 
 ## Exchange and verify identities
 
+Click your name at the bottom of the sidebar for **My identity**, **Contacts**, **Settings**, **Backup**, and **Lock vault**. The panel icon beside the conversation title hides or shows the sidebar. **New chat** also opens your contacts.
+
 1. Create an exchange folder in Documents, outside the vault directories. Inside it, create `from-alice` and `from-bob` so files with the same suggested name stay separate.
 2. In Alice's **My identity** panel click **Browse…**, select `from-alice`, then click **Save identity file**. The panel shows the full saved path. You can also pick **Downloads** or **Secure Chat Exports** from **Save location**. Repeat in Bob's window with `from-bob`. On the older Linux and Windows installers, **Export identity** opens the save dialog directly.
 3. Drop Alice's identity into Bob's window. In **Review incoming identity**, check the name and fingerprints and choose **Accept identity**. Repeat in the other direction. Each contact starts as **Unverified**. You can also use **Import → Choose files**, or **Copy as text** followed by **Import → Armored text → Import text**.
@@ -60,7 +62,7 @@ Linux stores the `SecureChat` directory under `$XDG_CONFIG_HOME`, or `~/.config`
 ## Send a message and get a reply
 
 1. In Alice's sidebar select Bob. Type `Hello Bob` and choose **Attach files…**. You can select several files in the same dialog (Command-click on Mac, Ctrl-click on Windows or Linux). The composer lists their names, count and total size. All selected files, including existing `.pqmsg` files, travel inside one new encrypted message. To read incoming `.pqmsg` files instead, drop them into the window or use **Import → Choose files**.
-2. Click **Add to chat** or press **Enter**. Use **Shift+Enter** for a new line. Write a second message and add it too. Both messages stay in Alice’s vault as **Ready to export**, even if she closes the app.
+2. Click the **↑** button to add the message or press **Enter**. Use **Shift+Enter** for a new line. Write a second message and add it too. Both messages stay in Alice’s vault as **Ready to export**, even if she closes the app.
 3. Choose **Export messages…** in the conversation header. New messages are preselected. Check the messages you want and click **Save file…**. Save the `.pqbatch` in `from-alice`, then drop that one file into Bob’s window. Bob sees two separate messages, each with its own attachments. To save an attachment outside the vault, choose **Save → Choose destination**.
 4. In Bob’s window, add a reply to the chat and open **Export messages…**. Selecting just one message lets you save an ordinary `.pqmsg` or choose **Copy armored**. In Alice’s window, drop the file or paste the full armored text into **Import → Armored text → Import text**. Use a file for envelopes larger than 16 MiB. Older app builds can read single `.pqmsg` files. Both participants need this version to exchange `.pqbatch` bundles.
 

@@ -2,7 +2,7 @@ async function desktopSmoke(identity) {
   const api = window.go.main.Desktop;
   const refresh = () => window.runtime.EventsEmit("imports", "");
   const has = (text) => document.body.innerText.includes(text);
-  const button = (text) => [...document.querySelectorAll("button")].find((b) => b.textContent === text);
+  const button = (name) => [...document.querySelectorAll('button, [role="menuitem"]')].find(b => (b.getAttribute("aria-label") || b.textContent) === name);
   const editor = () => document.querySelector('textarea[aria-label="Message"]');
 
   function until(check, description) {
@@ -35,6 +35,8 @@ async function desktopSmoke(identity) {
     await api.Open("Synthetic smoke identity", "smoke password", "smoke password", true);
     refresh();
     await until(() => has("Start a conversation"), "open vault");
+    button("Profile menu").click();
+    await until(() => button("My identity"), "profile menu");
     button("My identity").click();
     await until(() => button("Browse…"), "identity folder picker");
     button("Browse…").click();
@@ -59,6 +61,12 @@ async function desktopSmoke(identity) {
     await api.Text(approval.candidate.id, "saved short draft");
     refresh();
     await until(() => editor()?.value === "saved short draft", "saved draft");
+    const expandedWidth = document.querySelector("main.conversation").clientWidth;
+    button("Collapse sidebar").click();
+    await until(() => button("Expand sidebar") && !document.querySelector("aside").getClientRects().length, "collapsed sidebar");
+    if (document.querySelector("main.conversation").clientWidth <= expandedWidth || editor().value !== "saved short draft") throw Error("Collapsing lost the draft or failed to free space");
+    button("Expand sidebar").click();
+    await until(() => button("Collapse sidebar") && document.querySelector("aside").getClientRects().length, "restored sidebar");
     button("Attach files…").click();
     await until(() => has("2 files in this message") && has("first.pqmsg") && has("second.pqmsg"), "two files in one draft");
 
