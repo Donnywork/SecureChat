@@ -24,6 +24,7 @@ type Desktop struct {
 	identityFolder string // Last folder the user selected in the native folder chooser.
 	pickFolder     func(context.Context, rt.OpenDialogOptions) (string, error)
 	pickFiles      func(context.Context, rt.OpenDialogOptions) ([]string, error)
+	saveMessages   func(context.Context, rt.SaveDialogOptions) (string, error)
 	session        *chat.Chat
 	active         string
 	last           time.Time
@@ -37,7 +38,8 @@ type approval struct {
 	Candidate chat.Contact `json:"candidate"`
 	Token     string       `json:"token"`
 	bundle    []byte
-	blob      string
+	blobs     []string
+	bytes     int64
 }
 type View struct {
 	Phase     string         `json:"phase"`

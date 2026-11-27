@@ -130,6 +130,17 @@ func (c *Chat) insert(contact string, m Message, sum [32]byte, env string, fresh
 }
 
 func (c *Chat) Prepare(id string) (string, error) {
+	return c.prepare(id, false)
+}
+
+// Post places the encrypted message in the conversation and clears its composer
+// in the same transaction. Publishing an exchange file is a later action.
+func (c *Chat) Post(id string) error {
+	_, err := c.prepare(id, true)
+	return err
+}
+
+func (c *Chat) prepare(id string, post bool) (string, error) {
 	contact, bundle, err := c.contact(id)
 	if err != nil {
 		return "", err
@@ -149,6 +160,9 @@ func (c *Chat) Prepare(id string) (string, error) {
 		return "", err
 	}
 	if d.Prepared != "" {
+		if post { // A previous release may already have encrypted this draft.
+			return d.Prepared, c.Vault.DB.Exec("DELETE FROM drafts WHERE contact=?", id)
+		}
 		return d.Prepared, nil
 	}
 	if len(d.Files) == 0 && d.Text == "" {
@@ -177,6 +191,9 @@ func (c *Chat) Prepare(id string) (string, error) {
 		if err := c.insert(id, msg, sha256.Sum256(raw), blob, 0); err != nil {
 			return err
 		}
+		if post {
+			return c.Vault.DB.Exec("DELETE FROM drafts WHERE contact=?", id)
+		}
 		return c.saveDraft(id, d)
 	})
 	return m.ID, err
@@ -185,40 +202,14 @@ func (c *Chat) Prepare(id string) (string, error) {
 // Export commits the local timestamp after the caller has durably published
 // the file or placed its armor on the clipboard. A retry uses the same bytes.
 func (c *Chat) Export(id string, save func(blob string) error) error {
-	rows, err := c.Vault.DB.Query("SELECT contact,body,envelope FROM messages WHERE sender=? AND id=?", c.Self.ID, id)
+	rows, err := c.Vault.DB.Query("SELECT contact FROM messages WHERE sender=? AND id=?", c.Self.ID, id)
 	if err != nil {
 		return err
 	}
-	if len(rows) != 1 || len(rows[0][2]) == 0 {
+	if len(rows) != 1 {
 		return errors.New("complete envelope unavailable")
 	}
-	r := rows[0]
-	contact := string(r[0])
-	var m Message
-	if err = decode(r[1], &m); err != nil {
-		return err
-	}
-	if err = save(string(r[2])); err != nil {
-		return err
-	}
-	if m.Exported == "" {
-		m.Exported = timestamp()
-	}
-	m.State = "Exported"
-	body, err := json.Marshal(m)
-	if err != nil {
-		return err
-	}
-	return c.Vault.DB.Transaction(func() error {
-		if err := c.Vault.DB.Exec("UPDATE messages SET body=? WHERE sender=? AND id=?", body, c.Self.ID, id); err != nil {
-			return err
-		}
-		d, err := c.Draft(contact)
-		if err == nil && d.Prepared == id {
-			err = c.Vault.DB.Exec("DELETE FROM drafts WHERE contact=?", contact)
-		}
-		return err
-	})
+	return c.ExportMessages(string(rows[0][0]), []string{id}, func(blobs []string) error { return save(blobs[0]) })
 }
 
 func (c *Chat) Receive(env []byte) (Result, error) {

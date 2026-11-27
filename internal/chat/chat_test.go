@@ -54,6 +54,33 @@ func send(t *testing.T, a, b *Chat, text string) []byte {
 	return out.Bytes()
 }
 
+func TestExportSelectionIsScopedToRecipient(t *testing.T) {
+	a, b, c := person(t, "Alice"), person(t, "Bob"), person(t, "Carol")
+	for _, peer := range []*Chat{b, c} {
+		must(t, a.Accept(peer.Bundle))
+		must(t, a.SetText(peer.Self.ID, peer.Self.Name))
+		must(t, a.Post(peer.Self.ID))
+	}
+	bob, err := a.Messages(b.Self.ID)
+	must(t, err)
+	carol, err := a.Messages(c.Self.ID)
+	must(t, err)
+	for _, ids := range [][]string{{bob[0].ID, carol[0].ID}, {bob[0].ID, bob[0].ID}} {
+		if err := a.ExportMessages(b.Self.ID, ids, func([]string) error { t.Fatal("published invalid selection"); return nil }); err == nil {
+			t.Fatal("accepted invalid selection")
+		}
+	}
+	must(t, a.Trust(b.Self.ID, "Blocked", b.Self.SignFP, b.Self.KEMFP))
+	if err := a.ExportMessages(b.Self.ID, []string{bob[0].ID}, func([]string) error { t.Fatal("exported for a blocked recipient"); return nil }); err == nil {
+		t.Fatal("accepted blocked contact")
+	}
+	rows, err := a.Messages(b.Self.ID)
+	must(t, err)
+	if rows[0].Exported != "" {
+		t.Fatal("marked rejected selection exported")
+	}
+}
+
 func TestConversationExchange(t *testing.T) {
 	a, b := person(t, "Alice"), person(t, "Bob")
 	must(t, a.Accept(b.Bundle))

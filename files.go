@@ -112,17 +112,27 @@ func (d *Desktop) CopyIdentity() error {
 		return rt.ClipboardSetText(d.ctx, string(pem.EncodeToMemory(&pem.Block{Type: "PQ IDENTITY", Bytes: c.Bundle})))
 	})
 }
-func (d *Desktop) Export(contact, id string, copyText bool) error {
+func (d *Desktop) Post(contact string) error {
 	return d.with(func(c *chat.Chat) error {
-		var err error
-		if id == "" {
-			id, err = c.Prepare(contact)
-			if err != nil {
-				return err
-			}
+		if d.active != contact {
+			return errors.New("select the intended conversation first")
 		}
-		return c.Export(id, func(blob string) error {
+		return c.Post(contact)
+	})
+}
+
+func (d *Desktop) ExportSelection(contact string, ids []string, copyText bool) (string, error) {
+	var path string
+	err := d.with(func(c *chat.Chat) error {
+		if d.active != contact {
+			return errors.New("select the intended conversation first")
+		}
+		return c.ExportMessages(contact, ids, func(blobs []string) error {
 			if copyText {
+				if len(blobs) != 1 {
+					return errors.New("select one message to copy as text")
+				}
+				blob := blobs[0]
 				info, err := os.Stat(filepath.Join(c.Vault.Dir, "files", blob))
 				if err != nil {
 					return err
@@ -136,9 +146,25 @@ func (d *Desktop) Export(contact, id string, copyText bool) error {
 				}
 				return rt.ClipboardSetText(d.ctx, string(pem.EncodeToMemory(&pem.Block{Type: "PQ MESSAGE", Bytes: buf.Bytes()})))
 			}
-			return d.save("message-"+id+".pqmsg", func(w io.Writer) error { return c.Vault.ReadBlob(blob, w) })
+			name := "message-" + ids[0] + ".pqmsg"
+			if len(ids) > 1 {
+				name = "messages-" + vault.RandomID() + ".pqbatch"
+			}
+			var err error
+			path, err = d.saveMessages(d.ctx, rt.SaveDialogOptions{Title: "Export encrypted messages", DefaultFilename: name, CanCreateDirectories: true})
+			if err != nil {
+				return err
+			}
+			if path == "" {
+				return errCancel
+			}
+			return saveOutsideProfiles(d.dataRoot, path, func(w io.Writer) error { return writeMessages(c, blobs, w) })
 		})
 	})
+	if err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 func (d *Desktop) Pick() error {
@@ -246,6 +272,9 @@ func (d *Desktop) importPath(c *chat.Chat, path string) (string, error) {
 	}
 	prefix := head[:n]
 	ext := strings.ToLower(filepath.Ext(path))
+	if bytes.HasPrefix(prefix, []byte(batchMagic)) || ext == ".pqbatch" {
+		return d.importMessageBundle(c, f, info.Size())
+	}
 	armor := bytes.HasPrefix(prefix, []byte("-----BEGIN PQ "))
 	if ext == ".pqbackup" || bytes.HasPrefix(prefix, []byte(vault.BackupMagic)) {
 		return "", errors.New("restore a backup from the first-launch screen")
@@ -291,37 +320,55 @@ func (d *Desktop) armor(c *chat.Chat, text []byte) (string, error) {
 	return d.exchange(c, b.Bytes)
 }
 func (d *Desktop) exchange(c *chat.Chat, data []byte) (string, error) {
-	var bundle []byte
-	var who chat.Contact
-	var blob string
 	if pq.InspectEnvelope(data) {
-		r, err := c.Receive(data)
-		if err != nil {
-			return "", err
-		}
-		if r.Status != "Approval required" {
-			return r.Status + " · " + r.Candidate.Name, nil
-		}
-		if len(d.pending) >= 8 {
-			return "", errors.New("review pending identities before importing more")
-		}
-		who, bundle = r.Candidate, r.Bundle
-		blob, _, err = c.Vault.PutBlob(bytes.NewReader(data))
-		if err != nil {
-			return "", err
-		}
-	} else {
-		_, candidate, err := chat.InspectIdentity(data)
-		if err != nil {
-			return "", errors.New("invalid identity or encrypted message")
-		}
-		who, bundle = candidate, data
+		return d.receiveEnvelope(c, data)
 	}
-	if len(d.pending) >= 8 {
+	_, who, err := chat.InspectIdentity(data)
+	if err != nil {
+		return "", errors.New("invalid identity or encrypted message")
+	}
+	return d.reviewIncoming(c, who, data, nil)
+}
+
+func (d *Desktop) receiveEnvelope(c *chat.Chat, data []byte) (string, error) {
+	r, err := c.Receive(data)
+	if err != nil {
+		return "", err
+	}
+	if r.Status != "Approval required" {
+		return r.Status + " · " + r.Candidate.Name, nil
+	}
+	return d.reviewIncoming(c, r.Candidate, r.Bundle, data)
+}
+
+func (d *Desktop) reviewIncoming(c *chat.Chat, who chat.Contact, bundle, env []byte) (string, error) {
+	group := slices.IndexFunc(d.pending, func(p approval) bool { return bytes.Equal(p.bundle, bundle) })
+	if group < 0 && len(d.pending) >= 8 {
 		return "", errors.New("review pending identities before importing more")
 	}
-	id := vault.RandomID()
-	d.pending = append(d.pending, approval{who, id, bundle, blob})
+	var blob string
+	if len(env) > 0 {
+		bytesPending := int64(len(env))
+		for _, p := range d.pending {
+			bytesPending += p.bytes
+		}
+		if bytesPending > 8*int64(pq.MaxPackage+65536) || (group >= 0 && len(d.pending[group].blobs) >= chat.MaxBatchMessages) {
+			return "", errors.New("review pending identities before importing more")
+		}
+		var err error
+		blob, _, err = c.Vault.PutBlob(bytes.NewReader(env))
+		if err != nil {
+			return "", err
+		}
+	}
+	if group < 0 {
+		group = len(d.pending)
+		d.pending = append(d.pending, approval{Candidate: who, Token: vault.RandomID(), bundle: bundle})
+	}
+	if blob != "" {
+		d.pending[group].blobs = append(d.pending[group].blobs, blob)
+		d.pending[group].bytes += int64(len(env))
+	}
 	return "Approval required", nil
 }
 func (d *Desktop) Decide(id string, accept bool) error {
@@ -332,8 +379,8 @@ func (d *Desktop) Decide(id string, accept bool) error {
 		}
 		p := d.pending[index]
 		d.pending = slices.Delete(d.pending, index, index+1)
-		if p.blob != "" {
-			defer os.Remove(filepath.Join(c.Vault.Dir, "files", p.blob))
+		for _, blob := range p.blobs {
+			defer os.Remove(filepath.Join(c.Vault.Dir, "files", blob))
 		}
 		if !accept {
 			return nil
@@ -341,13 +388,14 @@ func (d *Desktop) Decide(id string, accept bool) error {
 		if err := c.Accept(p.bundle); err != nil {
 			return err
 		}
-		if p.blob != "" {
+		for _, blob := range p.blobs {
 			var b bytes.Buffer
-			if err := c.Vault.ReadBlob(p.blob, &b); err != nil {
+			if err := c.Vault.ReadBlob(blob, &b); err != nil {
 				return err
 			}
-			_, err := c.Receive(b.Bytes())
-			return err
+			if _, err := c.Receive(b.Bytes()); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
