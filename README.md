@@ -44,7 +44,15 @@ go test -v -tags large ./internal/chat -run '^TestGiBAttachment$' -count=1
 
 The native exchange test checks bidirectional CLI interoperability and rejection of invalid signatures, wrong recipients, tampering, and cipher changes. The Alice/Bob tests exercise identity acceptance, historical ordering, deduplication, conflicting IDs, encrypted drafts, and full and selective restore. `make sanitize` instruments the C bridge with ASan and UBSan. `make smoke` launches a separate test build with a temporary vault.
 
-The mixed-file test routes envelopes from two contacts in one batch, reports a damaged file and a duplicate, and verifies empty, text, PNG, and document attachments byte for byte. The restore tests check contact pins, preserved draft and theme selections, and rejection of tampered or internally inconsistent backups. The macOS ARM64 desktop executable measured 16,773,298 bytes. The DMG, ARM64 Debian package and Windows x64 installer measured 7,957,305, 6,442,066 and 7,977,683 bytes respectively.
+The mixed-file test routes envelopes from two contacts in one batch, reports a damaged file and a duplicate, and verifies empty, text, PNG, document, and DER certificate attachments byte for byte. The restore tests check contact pins, preserved draft and theme selections, and rejection of tampered or internally inconsistent backups.
+
+Each packaged executable reports source revision `d3ff9cc` and a clean source tree in its Go build information. The macOS ARM64 build output measured 16,773,298 bytes. The signed executable inside the DMG measured 16,693,920 bytes.
+
+| Local package | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `SecureChat-macos-arm64.dmg` | 7,957,986 | `a61d6c0abf59dd203cecd9c78f23dc8d95482b92aae4fe58700d5c1b13cde71c` |
+| `secure-chat_0.1.0_arm64.deb` | 6,443,328 | `709ced2c870e14227c35002c48d879040b092b522d875f7787b47a0bc03e69fc` |
+| `SecureChat-windows-x64.exe` | 7,978,671 | `96de95478c881d9533aa2bcc58cbc9947544f062703c59a5a3effb7015c8ff23` |
 
 On an Apple M5 Pro with 48 GiB RAM, the 1 GiB Go attachment exchange took 14.53 seconds, about 70 MiB/s end to end. The receiver verified the original file digest. Maximum resident memory was 11,106,025,472 bytes. The standalone CLI round trip took 13.09 seconds and peaked at 6,197,051,392 bytes. Definite-length CMS DER buffers large inputs. Operations run serially, with a 1 GiB total attachment limit. Tink streams local file and backup encryption in 1 MiB segments. The backup manifest limit is 64 MiB. The Argon2id benchmark measured 33 ms for 64 MiB, three passes and four lanes on this host.
 
