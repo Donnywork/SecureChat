@@ -7,9 +7,11 @@ import (
 	"crypto/x509"
 	"image"
 	"image/png"
+	"io"
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -17,6 +19,50 @@ import (
 	"securechat/internal/chat"
 	"securechat/internal/vault"
 )
+
+func TestExportDestination(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "SecureChat")
+	sibling := filepath.Join(root, "profiles", "profile-bob", "vault")
+	if err := os.MkdirAll(sibling, 0700); err != nil {
+		t.Fatal(err)
+	}
+	blocked := func(t *testing.T, dir string) {
+		t.Helper()
+		err := saveOutsideProfiles(root, filepath.Join(dir, "example.txt"), func(io.Writer) error {
+			t.Fatal("started writing inside protected directory")
+			return nil
+		})
+		if err == nil {
+			t.Fatal("accepted protected directory")
+		}
+	}
+	blocked(t, root)
+	blocked(t, sibling)
+	t.Run("Data volume alias", func(t *testing.T) {
+		if runtime.GOOS != "darwin" {
+			t.Skip("macOS Data volume")
+		}
+		alias := filepath.Join("/System/Volumes/Data", sibling)
+		a, err := os.Stat(alias)
+		b, statErr := os.Stat(sibling)
+		if err != nil || statErr != nil || !os.SameFile(a, b) {
+			t.Skip("test directory has no Data volume alias")
+		}
+		blocked(t, alias)
+	})
+	out := filepath.Join(base, "exchange.txt")
+	err = saveOutsideProfiles(root, out, func(w io.Writer) error { _, err := io.WriteString(w, "hello"); return err })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contents, err := os.ReadFile(out); err != nil || string(contents) != "hello" {
+		t.Fatalf("external export: %q, %v", contents, err)
+	}
+}
 
 func TestMixedFileDrop(t *testing.T) {
 	var people []*chat.Chat

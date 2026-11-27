@@ -31,17 +31,30 @@ func (d *Desktop) save(name string, write func(io.Writer) error) error {
 	if path == "" {
 		return errCancel
 	}
+	return saveOutsideProfiles(d.dataRoot, path, write)
+}
+
+func saveOutsideProfiles(dataRoot, path string, write func(io.Writer) error) error {
 	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
-	profile, err := filepath.EvalSymlinks(d.dataRoot)
+	root, err := os.Stat(dataRoot)
 	if err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(profile, dir)
-	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return errors.New("choose a destination outside the vault profile")
+	// A volume alias can have a different absolute path even after symlink resolution.
+	for current := dir; ; current = filepath.Dir(current) {
+		info, err := os.Stat(current)
+		if err != nil {
+			return err
+		}
+		if os.SameFile(root, info) {
+			return errors.New("choose a destination outside the vault profile")
+		}
+		if current == filepath.Dir(current) {
+			break
+		}
 	}
 	return vault.Atomic(filepath.Join(dir, filepath.Base(path)), write)
 }
