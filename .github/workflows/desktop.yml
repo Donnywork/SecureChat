@@ -42,7 +42,7 @@ jobs:
         with:
           msystem: UCRT64
           path-type: inherit
-          install: make perl perl-Digest-SHA tar curl diffutils tcl mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-nsis
+          install: make patch perl perl-Digest-SHA tar curl diffutils tcl mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-nsis
       - shell: msys2 {0}
         run: CGO_ENABLED=1 make test cms-test package
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f

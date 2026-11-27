@@ -8,6 +8,8 @@ dir=$(mktemp -d "${TMPDIR:-/tmp}/pqchat-cli.XXXXXXXX")
 trap 'rm -rf "$dir"' EXIT
 cd "$dir"
 export OPENSSL_CONF=/dev/null
+# MSYS passes OpenSSL subject names verbatim to the native executable.
+export MSYS2_ARG_CONV_EXCL='/CN='
 "$ssl" version
 cat >sign.cnf <<'EOF'
 [req]
