@@ -46,13 +46,13 @@ The native exchange test checks bidirectional CLI interoperability and rejection
 
 The mixed-file test routes envelopes from two contacts in one batch, reports a damaged file and a duplicate, and verifies empty, text, PNG, document, and DER certificate attachments byte for byte. The restore tests check contact pins, preserved draft and theme selections, and rejection of tampered or internally inconsistent backups.
 
-Each packaged executable reports source revision `ed1d36e` and a clean source tree in its Go build information. The macOS ARM64 build output measured 16,789,890 bytes. The signed executable inside the DMG measured 16,710,416 bytes.
+Each packaged executable reports source revision `442f1d2` and a clean source tree in its Go build information. The macOS ARM64 build output measured 16,789,890 bytes. The signed executable inside the DMG measured 16,710,416 bytes.
 
 | Local package | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `SecureChat-macos-arm64.dmg` | 7,963,230 | `475e54f99d93734be74fae0ddf0ac3d6a26f021ed8a696b0e70f8d977fbf12cc` |
-| `secure-chat_0.1.0_arm64.deb` | 6,449,408 | `fe3e14adeff6ea67e643308a84738b28a13ee460f6367fe78c7925cdaf54aa58` |
-| `SecureChat-windows-x64.exe` | 7,983,307 | `845521ade42ed1df4cc07bbf6601db42df2e40d448fd6c775713c7cf538a14be` |
+| `SecureChat-macos-arm64.dmg` | 7,963,348 | `5ec4f3cefdbed7d766511079d3e5889fd761f3d50c47c1a12599c8a1b377a626` |
+| `secure-chat_0.1.0_arm64.deb` | 6,446,116 | `27169997d2204a71abbf1ec36cc96b8671b8ab7d147f752698e97930c99e16ce` |
+| `SecureChat-windows-x64.exe` | 7,983,051 | `d4a95f6a4c8c9b871392dfcfe82178801ef7bf3a0c0fd47d1947ea604dfe3054` |
 
 On an Apple M5 Pro with 48 GiB RAM, the 1 GiB Go attachment exchange took 14.53 seconds, about 70 MiB/s end to end. The receiver verified the original file digest. Maximum resident memory was 11,106,025,472 bytes. The standalone CLI round trip took 13.09 seconds and peaked at 6,197,051,392 bytes. Definite-length CMS DER buffers large inputs. Operations run serially, with a 1 GiB total attachment limit. Tink streams local file and backup encryption in 1 MiB segments. The backup manifest limit is 64 MiB. The Argon2id benchmark measured 33 ms for 64 MiB, three passes and four lanes on this host.
 
