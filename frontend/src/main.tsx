@@ -61,6 +61,8 @@ function App() {
     dirty = useRef(false),
     scope = useRef(""),
     composerInput = useRef<HTMLTextAreaElement>(null),
+    exportAction = useRef<HTMLButtonElement>(null),
+    restoreExportFocus = useRef(false),
     timeline = useRef<HTMLDivElement>(null),
     anchor = useRef<{ id: string; top: number } | undefined>(undefined),
     lastActive = useRef("");
@@ -165,6 +167,12 @@ function App() {
         top: first.getBoundingClientRect().top - top,
       };
   };
+  useLayoutEffect(() => {
+    if (!exporting && !busy && restoreExportFocus.current) {
+      restoreExportFocus.current = false;
+      exportAction.current?.focus();
+    }
+  }, [exporting, busy]);
   useLayoutEffect(() => {
     const el = timeline.current;
     if (!el || !v) return;
@@ -386,6 +394,7 @@ function App() {
                 {current && (
                   <Button
                     className="export-action"
+                    ref={exportAction}
                     variant="outlined"
                     disabled={busy || cannotSend || !outgoing.length}
                     onClick={() => {
@@ -642,6 +651,7 @@ function App() {
                 messages={outgoing}
                 busy={busy}
                 close={() => {
+                  restoreExportFocus.current = true;
                   showExport(false);
                   setFailure("");
                 }}

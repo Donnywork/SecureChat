@@ -87,6 +87,7 @@ async function desktopSmoke(identity) {
     if ((await api.State()).messages.some(m => m.exported)) throw Error("Cancellation marked a message exported");
     button("Save file…").click();
     await until(() => has("Saved 2 messages") && !document.querySelector(".export-list"), "one published batch");
+    await until(() => document.activeElement === document.querySelector("button.export-action"), "keyboard focus after saving");
     const state = await api.State();
     if (state.messages.filter(m => m.exported).length !== 2 || state.messages[2].exported || state.draft.text !== "unfinished draft") throw Error("Export changed unselected messages or draft");
     window.runtime.EventsEmit("smoke-result", "ok");
