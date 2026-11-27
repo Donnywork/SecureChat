@@ -29,6 +29,11 @@ frontend:
 
 TAGS = desktop,production
 DESKTOP_LDFLAGS = -s -w
+ifeq ($(shell uname -s),Darwin)
+# AppKit's file chooser also needs bundle metadata when launched from Terminal.
+MAC_PLIST_LDFLAGS = -extldflags=-Wl,-sectcreate,__TEXT,__info_plist,packaging/Info.plist
+DESKTOP_LDFLAGS += $(MAC_PLIST_LDFLAGS)
+endif
 ifeq ($(OS),Windows_NT)
 TAGS := $(TAGS),wv2runtime.error
 DESKTOP_LDFLAGS += -H windowsgui
@@ -41,7 +46,7 @@ desktop: frontend sqlcipher
 	$(native_flags) go build -modfile=build/desktop.mod -tags '$(TAGS)' -trimpath -ldflags '$(DESKTOP_LDFLAGS)' -o build/secure-chat .
 
 smoke: desktop
-	$(native_flags) go build -modfile=build/desktop.mod -tags '$(TAGS),smoke' -trimpath -o build/secure-chat-smoke .
+	$(native_flags) go build -modfile=build/desktop.mod -tags '$(TAGS),smoke' -trimpath -ldflags '$(MAC_PLIST_LDFLAGS)' -o build/secure-chat-smoke .
 	build/secure-chat-smoke
 
 .PHONY: package

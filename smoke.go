@@ -21,6 +21,9 @@ import (
 //go:embed tests/desktop-smoke.js
 var desktopSmoke string
 
+// macOS exercises the real AppKit sheet on the first Browse action.
+var cancelSmokeFolder = func(context.Context, rt.OpenDialogOptions) (string, error) { return "", nil }
+
 // Exercise the embedded assets, Wails bindings and actual native WebView in
 // an isolated profile. This code is excluded from the distributed executable.
 func init() {
@@ -37,10 +40,10 @@ func init() {
 			panic(err)
 		}
 		picks := 0
-		d.pickFolder = func(context.Context, rt.OpenDialogOptions) (string, error) {
+		d.pickFolder = func(ctx context.Context, opts rt.OpenDialogOptions) (string, error) {
 			picks++
 			if picks == 1 {
-				return "", nil
+				return cancelSmokeFolder(ctx, opts)
 			}
 			return chosen, nil
 		}
