@@ -24,8 +24,10 @@ To check routing with the wrong chat open, use a third named profile `carol`. Ex
 
 ## Backup and recovery
 
+For each restore, repeat the launch command you used for Bob, changing only the profile name. For example, a tester using the installed macOS app runs `open -n -a '/Applications/Secure Chat.app' --args --profile bob-full`. Check the window title and confirm that the new profile shows **Create your vault** before selecting the backup.
+
 1. **Prepare Bob.** Save an unsent draft, enable **Settings → Dark theme**, and record Bob's two public fingerprints. In **Backup**, keep all selections enabled. Choose **Review selection**, record the counts, and export a full backup using Bob's current password. Have Alice export one further message to Bob and hold it outside the vault until step 3.
-2. **Check a failed restore.** From the repository root, run `./build/secure-chat --profile bob-full &`. Confirm the window title ends in `bob-full` and the screen says **Create your vault**. Select **Restore a backup**, enter a wrong backup password, and choose **Select backup and review**. Expect an error and no restorable summary. Retry in the same profile with the correct password and original file. The contact, message, draft, and file counts should match the export review.
+2. **Check a failed restore.** Launch the `bob-full` profile. Select **Restore a backup**, enter a wrong backup password, and choose **Select backup and review**. Expect an error and no restorable summary. Retry in the same profile with the correct password and original file. The contact, message, draft, and file counts should match the export review.
 3. **Prove recovery.** Choose **Restore into a new vault** and unlock. Compare Bob's fingerprints, Alice's verified badge, message order, draft, theme, and attachment hashes to the originals. Import the held-back envelope. Its readable text and **Signature valid** establish that restored Bob can still decrypt a new import addressed to his original keys.
 4. **Check exclusions.** From original Bob export another backup. Clear **All conversations** and select Alice. Clear **Contacts**, **Attachments**, **Drafts**, and **Settings**. Review and save under a different filename. Restore into `--profile bob-selective`. Expect Bob's original identity, Alice and her trust record, and the selected history. Carol, if added, should be absent. The draft and dark theme should be absent, and attachment cards should read **Omitted from backup**. Reimport an original Alice envelope with an attachment. The existing message should gain its attachment without a duplicate bubble. Save it and compare its hash again.
 5. **Check password changes.** In original Bob's **Settings**, change his master password, lock, and try both passwords. Expect only the new password to unlock. For a backup exported before the change, use a fresh restore profile to confirm that the new password fails and the original backup password still works.
@@ -37,7 +39,7 @@ Run these on a configured build host from the repository root. `make smoke` need
 | Command | What to look for |
 | --- | --- |
 | `make test` | Go race suite passes, including profile isolation, routing, tie-breaking, duplicate/conflicting messages, mixed-file drops, and backup selection/restore limits. |
-| `make smoke` | Native WebView opens, locks and reopens a temporary vault. A rejected composer edit reaches neither export path, and a corrected edit exports once. |
+| `make smoke` | The native WebView opens, locks and reopens a temporary vault. A rejected edit makes zero calls to the export binding. After correction, the binding receives the corrected text exactly once. Checks 3 and 5 exercise file and clipboard publication. |
 | `make cms-test openssl-test sanitize` | CLI round trip, upstream library tests, and native sanitizer checks finish successfully. |
 | `go test ./internal/crypto -run '^$' -fuzz FuzzProfile -fuzztime=10s` | Parser fuzzing finishes without a crash or failing input. |
 | `go test -v -tags large ./internal/chat -run '^TestGiBAttachment$' -count=1` | The receiver reads back the 1 GiB attachment and its digest matches. |

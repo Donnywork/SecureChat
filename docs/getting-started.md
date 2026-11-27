@@ -24,7 +24,9 @@ Look for **Secure Chat — alice** and **Secure Chat — bob** in the window tit
 | --- | --- |
 | `--profile alice` | `profiles/profile-alice/vault/` |
 | `--profile bob` | `profiles/profile-bob/vault/` |
-| Ordinary launch | `vault/` |
+| New process started without `--profile` | `vault/` |
+
+Opening the app from Finder can focus a running named profile. To open the default vault alongside Alice and Bob, start a new process with `open -n -a '/Applications/Secure Chat.app'`. To return to an existing profile, use its open window.
 
 A profile name starts with a lowercase letter and can contain lowercase letters, digits, and hyphens, up to 32 characters. It selects a directory and a window title. The display name and keys live inside the vault. Two profiles under one OS login share the desktop and clipboard. To start a fresh test, pick two unused profile names.
 
