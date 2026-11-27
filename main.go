@@ -5,12 +5,15 @@ package main
 import (
 	"context"
 	"embed"
+	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"securechat/internal/profilelock"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -63,6 +66,16 @@ func main() {
 	if smokeSetup != nil {
 		defer smokeSetup(d, app)()
 	}
+	lock, err := profilelock.Acquire(filepath.Dir(d.path))
+	if errors.Is(err, profilelock.ErrInUse) {
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "could not lock the profile:", err)
+		os.Exit(1)
+	}
+	defer lock.Close()
 	err = wails.Run(app)
 	if err != nil {
 		println("Secure Chat could not start")
