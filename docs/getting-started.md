@@ -4,11 +4,11 @@ You can try a complete conversation on one Mac. Open Alice and Bob in two window
 
 ## Open Alice and Bob on this Mac
 
-From the repository root, run both commands in Terminal. The local build is ready to use.
+From the repository root, run `make build` once, then run each launch command in its own Terminal tab so you can see startup messages.
 
 ```sh
-./build/secure-chat --profile alice &
-./build/secure-chat --profile bob &
+make launch PROFILE=alice
+make launch PROFILE=bob
 ```
 
 If you installed the current DMG in Applications, you can use these commands instead. `-n` tells macOS to start another instance of the app.
@@ -40,7 +40,7 @@ The installers and matching `.sha256` files are in `build/packages/` on the buil
 | Ubuntu ARM64 | `sha256sum -c secure-chat_0.1.0_arm64.deb.sha256` | Run `sudo apt install ./secure-chat_0.1.0_arm64.deb`, then open **Secure Chat** or run `secure-chat`. Stage GTK3 and WebKitGTK 4.1 runtime dependencies before going offline. |
 | Windows x64 | In PowerShell, `(Get-FileHash .\SecureChat-windows-x64.exe -Algorithm SHA256).Hash` | Compare the printed hash with the [package table](../README.md#verification), then run the installer and open **Secure Chat** from Start. Install the Evergreen WebView2 runtime first if needed. For offline setup, stage its standalone installer. |
 
-The refreshed macOS DMG includes `--profile`. The current `.deb` and Windows installer are from `442f1d2` and use a single vault per user. For the two-window test on those platforms, build the current source first. On Linux, run the two `./build/secure-chat` commands above. On Windows, after installing a newly built package, run the following from PowerShell (adjust the path if you changed the installation directory). [Package revisions and full hashes](../README.md#verification)
+The refreshed macOS DMG includes `--profile`. The current `.deb` and Windows installer are from `442f1d2` and use a single vault per user. For the two-window test on those platforms, build the current source first. On Linux, use the two `make launch` commands above. On Windows, after installing a newly built package, run the following from PowerShell (adjust the path if you changed the installation directory). [Inspect package revisions and verify hashes](../README.md#verification)
 
 ```powershell
 $app = "$env:LOCALAPPDATA\Programs\Secure Chat\secure-chat.exe"

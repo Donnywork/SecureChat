@@ -1,3 +1,39 @@
+.DEFAULT_GOAL := help
+.PHONY: help build run launch check verify-package clean
+
+help:
+	@printf '%s\n' \
+		'make build                 Build the desktop app (also make desktop)' \
+		'make run [PROFILE=bob]     Build and launch the app in the foreground' \
+		'make launch [PROFILE=bob]  Launch the existing build in the foreground' \
+		'make test                  Run the Go race tests' \
+		'make check                 Run the race tests, CMS round trip, and sanitizers' \
+		'make smoke                 Run the native desktop smoke test' \
+		'make package               Build the installer for this platform' \
+		'make verify-package        Check all local installer hashes' \
+		'make clean                 Remove desktop executables and compiled frontend assets'
+
+build: desktop
+
+run: desktop
+
+run launch: export PROFILE := $(PROFILE)
+run launch:
+	@test -x build/secure-chat || { printf '%s\n' 'Desktop build missing. Run make build first.' >&2; exit 1; }
+	@if [ -n "$$PROFILE" ]; then \
+		exec ./build/secure-chat --profile "$$PROFILE"; \
+	fi; \
+	exec ./build/secure-chat
+
+check: test cms-test sanitize
+
+verify-package:
+	cd build/packages && shasum -a 256 -c *.sha256
+
+clean:
+	rm -f build/secure-chat build/secure-chat-smoke
+	rm -rf frontend/dist
+
 .PHONY: openssl openssl-test cms-test
 
 # cgo's build cache does not track external static archives.

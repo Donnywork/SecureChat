@@ -17,14 +17,19 @@ Secure Chat is an offline desktop app for exchanging signed and encrypted messag
 Use Go 1.27.3 with CGO, Node 24.22.3 and pnpm 11.21.0 (`corepack enable pnpm`), Python 3, a C compiler, make, Perl, curl, patch, tar, and shasum. The initial build downloads and verifies dependencies. Subsequent app launches work offline. On macOS install Xcode Command Line Tools. On Ubuntu install `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev tcl-dev`. The Windows recipe uses MSYS2 UCRT64, GNU make, GCC, Tcl, and NSIS.
 
 ```sh
-make desktop
-./build/secure-chat
+make help
+make run
+make launch PROFILE=bob
+make check
 make package
+make verify-package
 ```
+
+`make build` writes the executable to `./build/secure-chat`. `make run` builds and opens the app. `make launch` reuses the existing build. Both launch targets accept `PROFILE` to open a named vault in the foreground. `make smoke` runs the native desktop test in a graphical session.
 
 `make package` produces a platform-native package, bundled license notices, and a SHA-256 checksum under `build/packages/`. The executables contain the frontend, SQLCipher, and libcrypto. Linux uses system GTK3 and WebKitGTK 4.1. Windows needs a current WebView2 runtime. For an offline Windows installation, stage Microsoft's Evergreen Standalone Installer in advance.
 
-Open the `.dmg` and copy Secure Chat to Applications on macOS. On Ubuntu, install the `.deb` with `sudo apt install ./secure-chat_0.1.0_arm64.deb` from its directory. The Windows installer creates a per-user Start menu shortcut. Verify the local packages with `(cd build/packages && shasum -a 256 -c *.sha256)`.
+Open the `.dmg` and copy Secure Chat to Applications on macOS. On Ubuntu, install the `.deb` with `sudo apt install ./secure-chat_0.1.0_arm64.deb` from its directory. The Windows installer creates a per-user Start menu shortcut.
 
 | Local build | Validation |
 | --- | --- |
