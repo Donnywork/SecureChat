@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   quality:
     name: Format, lint and test
@@ -40,7 +44,7 @@ jobs:
           - {os: linux, arch: amd64, runner: ubuntu-24.04}
           - {os: linux, arch: arm64, runner: ubuntu-24.04-arm}
           - {os: darwin, arch: amd64, runner: macos-15-intel}
-          - {os: darwin, arch: arm64, runner: macos-15}
+          - {os: darwin, arch: arm64, runner: macos-26}
           - {os: windows, arch: amd64, runner: windows-2025, msystem: UCRT64, cc: gcc, packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-nsis}
           - {os: windows, arch: arm64, runner: windows-11-arm, msystem: CLANGARM64, cc: clang, packages: mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-python}
     runs-on: ${{ matrix.runner }}
