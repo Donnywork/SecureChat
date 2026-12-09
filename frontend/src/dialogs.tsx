@@ -403,9 +403,7 @@ export function Gate({ v, run }: { v: View; run: Run }) {
   return (
     <main className="gate">
       <div className="gatepanel">
-        <div className="brand">
-          Secure Chat
-        </div>
+        <div className="brand">Secure Chat</div>
         <h1>
           {restore
             ? "Restore your vault"

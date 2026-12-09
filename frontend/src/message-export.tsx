@@ -49,7 +49,9 @@ export function MessageExport({
           selection.map((m) => m.id),
         );
         close();
-        tell(`Saved ${count} ${count === 1 ? "message" : "messages"} to ${path}`);
+        tell(
+          `Saved ${count} ${count === 1 ? "message" : "messages"} to ${path}`,
+        );
       } catch (err) {
         if ((err instanceof Error ? err.message : String(err)) !== "cancelled")
           throw err;
@@ -107,9 +109,7 @@ export function MessageExport({
               <input
                 type="checkbox"
                 checked={selected.has(m.id)}
-                disabled={
-                  busy || (!selected.has(m.id) && count >= limit)
-                }
+                disabled={busy || (!selected.has(m.id) && count >= limit)}
                 onChange={(e) => {
                   const next = new Set(selected);
                   if (e.target.checked) next.add(m.id);
@@ -143,11 +143,7 @@ export function MessageExport({
           Close
         </Button>
         <span className="spacer" />
-        <Button
-          variant="contained"
-          disabled={busy || !count}
-          onClick={publish}
-        >
+        <Button variant="contained" disabled={busy || !count} onClick={publish}>
           {saveLabel}
         </Button>
       </DialogActions>

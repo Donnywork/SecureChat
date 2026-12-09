@@ -7,6 +7,8 @@ help:
 		'make run [PROFILE=bob]     Build and launch the app in the foreground' \
 		'make launch [PROFILE=bob]  Launch the existing build in the foreground' \
 		'make test                  Run the Go race tests' \
+		'make fmt-check             Check Go and frontend formatting' \
+		'make lint                  Run Go vet, Oxlint, and TypeScript checks' \
 		'make check                 Run the race tests, CMS round trip, and sanitizers' \
 		'make smoke                 Run the native desktop smoke test' \
 		'make package               Build the installer for this platform' \
@@ -51,17 +53,39 @@ cms-test: openssl
 	sh scripts/cms-roundtrip.sh
 
 .PHONY: sqlcipher test
+TEST_RACE = -race
+ifeq ($(OS),Windows_NT)
+ifeq ($(shell go env GOARCH),arm64)
+# Go has no race detector for Windows ARM64.
+TEST_RACE =
+endif
+endif
+
 sqlcipher: build/native/lib/libsqlcipher.a
 
 build/native/lib/libsqlcipher.a: scripts/build-sqlcipher.sh build/native/bin/openssl
 	sh scripts/build-sqlcipher.sh
 
 test: openssl sqlcipher
-	$(native_flags) go test -race ./...
+	$(native_flags) go test $(TEST_RACE) ./...
 
-.PHONY: frontend desktop smoke
-frontend:
-	cd frontend && pnpm install --frozen-lockfile && pnpm run build
+.PHONY: fmt-check lint frontend-deps frontend desktop smoke
+frontend-deps:
+	cd frontend && pnpm install --frozen-lockfile
+
+fmt-check: frontend-deps
+	@files=$$(git ls-files -z -- '*.go' | xargs -0 gofmt -l) && \
+		{ test -z "$$files" || { printf 'Run gofmt on:\n%s\n' "$$files"; exit 1; }; }
+	cd frontend && pnpm run format:check
+
+lint: frontend sqlcipher
+	cd frontend && pnpm run lint
+	$(native_flags) go vet ./...
+	python3 scripts/webview-overlay.py
+	$(native_flags) go vet -modfile=build/desktop.mod -tags '$(TAGS),smoke' ./...
+
+frontend: frontend-deps
+	cd frontend && pnpm run build
 
 TAGS = desktop,production
 DESKTOP_LDFLAGS = -s -w

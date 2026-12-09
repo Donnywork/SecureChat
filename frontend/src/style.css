@@ -699,7 +699,9 @@ article {
   color: var(--ink);
   border: 1px solid var(--line);
   border-radius: 8px;
-  font: 13px/1.5 ui-monospace, monospace;
+  font:
+    13px/1.5 ui-monospace,
+    monospace;
 }
 .import-textbox:focus {
   border-color: var(--accent);

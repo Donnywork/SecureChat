@@ -87,7 +87,8 @@ interface API {
   SaveAttachment(blob: string): Promise<void>;
 }
 function bind<K extends keyof API>(method: K) {
-  return (...args: Parameters<API[K]>) => Call.ByName(`main.Desktop.${method}`, ...args);
+  return (...args: Parameters<API[K]>) =>
+    Call.ByName(`main.Desktop.${method}`, ...args);
 }
 
 export const api: API = {
