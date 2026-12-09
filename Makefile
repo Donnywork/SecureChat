@@ -66,16 +66,17 @@ frontend:
 TAGS = desktop,production
 DESKTOP_LDFLAGS = -s -w
 ifeq ($(shell uname -s),Darwin)
+# Go 1.27 requires macOS Ventura. Use the same target for cgo and the static libraries.
+export MACOSX_DEPLOYMENT_TARGET := 13.0
 # AppKit's file chooser also needs bundle metadata when launched from Terminal.
-MAC_PLIST_LDFLAGS = -extldflags=-Wl,-sectcreate,__TEXT,__info_plist,packaging/Info.plist
+MAC_PLIST_LDFLAGS = -extldflags "-mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET) -Wl,-sectcreate,__TEXT,__info_plist,packaging/Info.plist"
 DESKTOP_LDFLAGS += $(MAC_PLIST_LDFLAGS)
 endif
 ifeq ($(OS),Windows_NT)
-TAGS := $(TAGS),wv2runtime.error
 DESKTOP_LDFLAGS += -H windowsgui
 endif
 ifeq ($(shell uname -s),Linux)
-TAGS := $(TAGS),webkit2_41
+TAGS := $(TAGS),gtk3
 endif
 desktop: frontend sqlcipher
 	python3 scripts/webview-overlay.py

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -18,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	rt "github.com/wailsapp/wails/v2/pkg/runtime"
 	"securechat/internal/chat"
 	"securechat/internal/vault"
 )
@@ -255,7 +253,7 @@ func TestSaveDialogCanOutliveSession(t *testing.T) {
 	}
 	defer d.closeSession()
 	output := filepath.Join(t.TempDir(), "backup.pqbackup")
-	d.saveDialog = func(context.Context, rt.SaveDialogOptions) (string, error) {
+	d.saveDialog = func(string, string) (string, error) {
 		if !d.mu.TryLock() {
 			t.Fatal("dialog blocks the inactivity timer")
 		}

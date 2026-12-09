@@ -4,7 +4,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	_ "embed"
 	"encoding/pem"
 	"fmt"
@@ -13,8 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/options"
-	rt "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 	"securechat/internal/chat"
 )
 
@@ -22,13 +20,13 @@ import (
 var desktopSmoke string
 
 // macOS exercises the real AppKit sheets on the first location choices.
-var cancelSmokeFolder = func(context.Context, rt.OpenDialogOptions) (string, error) { return "", nil }
-var cancelSmokeBackup = func(context.Context, rt.SaveDialogOptions) (string, error) { return "", nil }
+var cancelSmokeFolder = func(string, string) (string, error) { return "", nil }
+var cancelSmokeBackup = func(string, string) (string, error) { return "", nil }
 
 // Exercise the embedded assets, Wails bindings and actual native WebView in
 // an isolated profile. This code is excluded from the distributed executable.
 func init() {
-	smokeSetup = func(d *Desktop, app *options.App) func() {
+	smokeSetup = func(d *Desktop, app *application.Options) func() {
 		root, err := os.MkdirTemp("", "securechat-smoke-")
 		if err != nil {
 			panic(err)
@@ -41,10 +39,10 @@ func init() {
 			panic(err)
 		}
 		picks := 0
-		d.pickFolder = func(ctx context.Context, opts rt.OpenDialogOptions) (string, error) {
+		d.pickFolder = func(title, directory string) (string, error) {
 			picks++
 			if picks == 1 {
-				return cancelSmokeFolder(ctx, opts)
+				return cancelSmokeFolder(title, directory)
 			}
 			return chosen, nil
 		}
@@ -56,7 +54,7 @@ func init() {
 			}
 			inputFiles = append(inputFiles, path)
 		}
-		d.pickFiles = func(context.Context, rt.OpenDialogOptions) ([]string, error) { return inputFiles, nil }
+		d.pickFiles = func(string) ([]string, error) { return inputFiles, nil }
 		peer := &Desktop{path: filepath.Join(root, "peer")}
 		if err := peer.Open("Smoke peer", "smoke password", "smoke password", true); err != nil {
 			panic(err)
@@ -65,16 +63,16 @@ func init() {
 		bundlePath := filepath.Join(root, "roundtrip.pqbatch")
 		backupPath := filepath.Join(root, "smoke.pqbackup")
 		saveCount, backupChoices := 0, 0
-		d.saveDialog = func(ctx context.Context, opts rt.SaveDialogOptions) (string, error) {
-			if filepath.Ext(opts.DefaultFilename) == ".pqbackup" {
+		d.saveDialog = func(title, filename string) (string, error) {
+			if filepath.Ext(filename) == ".pqbackup" {
 				backupChoices++
 				if backupChoices == 1 {
-					return cancelSmokeBackup(ctx, opts)
+					return cancelSmokeBackup(title, filename)
 				}
 				return backupPath, nil
 			}
 			saveCount++
-			if filepath.Ext(opts.DefaultFilename) != ".pqbatch" {
+			if filepath.Ext(filename) != ".pqbatch" {
 				return "", fmt.Errorf("expected multi-message file")
 			}
 			if saveCount == 1 {
@@ -82,12 +80,14 @@ func init() {
 			}
 			return bundlePath, nil
 		}
-		app.SingleInstanceLock = nil
+		app.SingleInstance = nil
 		passed := false
 		timer := time.AfterFunc(45*time.Second, func() { fmt.Fprintln(os.Stderr, "Desktop smoke timed out"); os.RemoveAll(root); os.Exit(1) })
-		app.OnDomReady = func(ctx context.Context) {
-			rt.EventsOnce(ctx, "smoke-result", func(data ...interface{}) {
-				passed = len(data) == 1 && data[0] == "ok"
+		smokeReady = func(win *application.WebviewWindow) {
+			runtime := application.Get()
+			runtime.Event.OnMultiple("smoke-result", func(event *application.CustomEvent) {
+				data := event.Data
+				passed = data == "ok"
 				if passed {
 					err := d.with(func(c *chat.Chat) error {
 						entries, err := os.ReadDir(chosen)
@@ -135,13 +135,13 @@ func init() {
 					})
 					if err != nil {
 						passed = false
-						data = []interface{}{err.Error()}
+						data = err.Error()
 					}
 				}
 				fmt.Println("Native WebView lifecycle, paste import, message selection, and backup:", data)
-				rt.Quit(ctx)
-			})
-			rt.WindowExecJS(ctx, "("+desktopSmoke+")("+strconv.Quote(string(identity))+")")
+				runtime.Quit()
+			}, 1)
+			win.ExecJS("(" + desktopSmoke + ")(" + strconv.Quote(string(identity)) + ")")
 		}
 		return func() {
 			timer.Stop()

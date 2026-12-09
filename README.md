@@ -14,7 +14,7 @@ Secure Chat is an offline desktop app for exchanging signed and encrypted messag
 
 ## Build and run
 
-Use Go 1.27.3 with CGO, Node 24.22.3 and pnpm 11.21.0 (`corepack enable pnpm`), Python 3, a C compiler, make, Perl, curl, patch, tar, and shasum. The initial build downloads and verifies dependencies. Subsequent app launches work offline. On macOS install Xcode Command Line Tools. On Ubuntu install `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev tcl-dev`. The Windows recipe uses MSYS2 UCRT64, GNU make, GCC, Tcl, and NSIS.
+Use Go 1.27.5 with CGO, Node 26.15.0 LTS and pnpm 12.28.0 (`npm install --global pnpm@12.28.0`), Python 3, a C compiler, make, Perl, curl, tar, and shasum. The initial build downloads and verifies dependencies. Subsequent app launches work offline. On macOS install Xcode Command Line Tools. On Ubuntu install `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev tcl-dev`. The Windows recipe uses MSYS2 UCRT64, GNU make, GCC, Tcl, and NSIS.
 
 ```sh
 make help
@@ -33,9 +33,9 @@ Open the `.dmg` and copy Secure Chat to Applications on macOS. On Ubuntu, instal
 
 | Local build | Validation |
 | --- | --- |
-| macOS ARM64 | Built and launched on macOS 26.7.3. Native WebView onboarding, identity, lock and reopen checks passed. The DMG uses an ad-hoc signature. |
-| Ubuntu 24.04 ARM64 | Installed the Debian package in a local container. Go race tests passed. Native GTK/WebKit onboarding, lock and reopen passed on a virtual display with networking disconnected. |
-| Windows x64 | Cross-built with MinGW and packaged with NSIS. Native Windows execution and WebView2 behavior still require a Windows host. |
+| macOS ARM64 | With Wails 3.1.0, the native smoke test exercised import, multi-message export, the AppKit folder and backup pickers, and restore. The ad-hoc signed DMG and its checksum passed verification. The build targets macOS 13 or later. |
+| Linux ARM64 | The Go race tests, CMS round trip, sanitizers, and GTK3/WebKit smoke test passed in a Debian container. The GUI test used a virtual display with WebKit’s process sandbox disabled for that run. The earlier Ubuntu 24.04 offline installer test used Wails 2. |
+| Windows x64 | The Wails 3.1.0 WebView2 integration cross-compiled. The previous installer used Wails 2. The upgraded app still needs native Windows installation and UI testing. |
 
 For public macOS distribution, set `MAC_SIGN_ID` to a Developer ID Application identity when packaging. Submit the DMG using `xcrun notarytool submit` with an authorized keychain profile, staple the accepted ticket with `xcrun stapler staple`, and regenerate the checksum. The build host has no distribution signing identity. The GitHub Actions packaging workflow runs on manual dispatch.
 
@@ -59,6 +59,6 @@ On an Apple M5 Pro with 48 GiB RAM, the 1 GiB Go attachment exchange took 14.53 
 
 ## Cryptography and maintenance
 
-The build verifies the SHA-256 digests of the OpenSSL 4.1.1 and SQLCipher 4.21.0 release archives before compiling them. [OpenSSL releases](https://openssl-library.org/source/) · [SQLCipher releases](https://github.com/sqlcipher/sqlcipher/releases)
+The build verifies the SHA-256 digests of the OpenSSL 4.1.1 and SQLCipher 4.21.0 release archives before compiling them. The desktop app uses Wails 3.1.0. [OpenSSL releases](https://openssl-library.org/source/) · [SQLCipher releases](https://github.com/sqlcipher/sqlcipher/releases) · [Wails release](https://github.com/wailsapp/wails/releases/tag/v3.1.0)
 
 The remaining dependency versions and integrity hashes are in `go.mod`, `go.sum`, `frontend/pnpm-lock.yaml`, and `scripts/build-sqlcipher.sh`. Review security advisories and the small WebView privacy integrations when updating dependencies. [Threat model and architecture](docs/architecture.md) · [Wire profile](docs/formats.md) · [Project requirements](project.md)

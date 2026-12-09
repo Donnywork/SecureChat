@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 
-	rt "github.com/wailsapp/wails/v2/pkg/runtime"
 	"securechat/internal/chat"
 	pq "securechat/internal/crypto"
 	"securechat/internal/vault"
@@ -40,7 +39,7 @@ func (d *Desktop) pickUnlocked(pick func() (string, error)) (path string, err er
 
 func (d *Desktop) savePath(title, name string) (string, error) {
 	path, err := d.pickUnlocked(func() (string, error) {
-		return d.saveDialog(d.ctx, rt.SaveDialogOptions{Title: title, DefaultFilename: name, CanCreateDirectories: true})
+		return d.saveDialog(title, name)
 	})
 	if err == nil && path == "" {
 		err = errCancel
@@ -89,7 +88,7 @@ func (d *Desktop) ChooseIdentityFolder() (string, error) {
 			start = filepath.Dir(d.exchangeDir)
 		}
 		chosen, err := d.pickUnlocked(func() (string, error) {
-			return d.pickFolder(d.ctx, rt.OpenDialogOptions{Title: "Choose a folder for your public identity", DefaultDirectory: start, CanCreateDirectories: true})
+			return d.pickFolder("Choose a folder for your public identity", start)
 		})
 		if err == nil && chosen != "" {
 			d.identityFolder = chosen
@@ -131,7 +130,10 @@ func (d *Desktop) ExportIdentity(location string) (string, error) {
 
 func (d *Desktop) CopyIdentity() error {
 	return d.with(func(c *chat.Chat) error {
-		return rt.ClipboardSetText(d.ctx, string(pem.EncodeToMemory(&pem.Block{Type: "PQ IDENTITY", Bytes: c.Bundle})))
+		if !d.copyText(string(pem.EncodeToMemory(&pem.Block{Type: "PQ IDENTITY", Bytes: c.Bundle}))) {
+			return errors.New("could not copy the public identity")
+		}
+		return nil
 	})
 }
 func (d *Desktop) Post(contact string) error {
@@ -172,7 +174,7 @@ func (d *Desktop) ExportSelection(contact string, ids []string) (string, error) 
 }
 
 func (d *Desktop) Pick() error {
-	paths, err := d.pickFiles(d.ctx, rt.OpenDialogOptions{Title: "Import messages, identities or draft attachments"})
+	paths, err := d.pickFiles("Import messages, identities or draft attachments")
 	if err != nil {
 		return err
 	}
@@ -181,7 +183,7 @@ func (d *Desktop) Pick() error {
 }
 
 func (d *Desktop) AttachFiles(contact string) (string, error) {
-	paths, err := d.pickFiles(d.ctx, rt.OpenDialogOptions{Title: "Choose files for one message"})
+	paths, err := d.pickFiles("Choose files for one message")
 	if err != nil || len(paths) == 0 {
 		return "", err
 	}
@@ -227,7 +229,7 @@ func (d *Desktop) importPaths(paths []string) {
 			results[i] = filepath.Base(paths[i]) + " — " + results[i]
 		}
 	}
-	rt.EventsEmit(d.ctx, "imports", strings.Join(results, "\n"))
+	d.emit("imports", strings.Join(results, "\n"))
 }
 
 func (d *Desktop) importBatch(paths []string) []string {

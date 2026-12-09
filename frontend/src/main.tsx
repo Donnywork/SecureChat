@@ -1,3 +1,4 @@
+import { Events } from "@wailsio/runtime";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -139,17 +140,16 @@ function App() {
   useEffect(() => {
     void refresh().catch((e) => tell(String(e)));
     const off = [
-      window.runtime.EventsOn("locked", clear),
-      window.runtime.EventsOn("imports", (s: string) => {
+      Events.On("locked", clear),
+      Events.On("imports", ({ data: s }) => {
         if (s) {
           setImportReport(s);
           tell("Import complete. View results in Import.");
         }
         void refresh().catch((e) => tell(String(e)));
       }),
-      window.runtime.EventsOn("progress", count),
+      Events.On("progress", ({ data }) => count(data)),
     ];
-    window.runtime.OnFileDrop(() => {}, false);
     let last = 0;
     const activity = () => {
       if (Date.now() - last > 5000) {

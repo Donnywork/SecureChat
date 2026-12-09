@@ -3,7 +3,6 @@ package main
 import (
 	"io"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -12,7 +11,6 @@ func TestProfileLaunchArgs(t *testing.T) {
 	for _, tc := range []struct {
 		args    []string
 		name    string
-		forward []string
 		invalid bool
 	}{
 		{},
@@ -21,11 +19,13 @@ func TestProfileLaunchArgs(t *testing.T) {
 		{args: []string{"--profile"}, invalid: true},
 		{args: []string{"--profiel=alice"}, invalid: true},
 		{args: []string{"-profile=alice", "--profile=bob"}, invalid: true},
-		{args: []string{"-loglevel", "debug", "--profile", "alice", "-assetdir=frontend/dist"}, name: "alice", forward: []string{"-loglevel=debug", "-assetdir=frontend/dist"}},
+		{args: []string{"--profile", "alice"}, name: "alice"},
+		{args: []string{"--profile=bob"}, name: "bob"},
+		{args: []string{"alice"}, invalid: true},
 	} {
-		name, forward, err := launchArgs(tc.args, []string{"assetdir", "loglevel"}, io.Discard)
-		if (err != nil) != tc.invalid || name != tc.name || !slices.Equal(forward, tc.forward) {
-			t.Errorf("%q: got %q, %q, %v", tc.args, name, forward, err)
+		name, err := launchArgs(tc.args, io.Discard)
+		if (err != nil) != tc.invalid || name != tc.name {
+			t.Errorf("%q: got %q, %v", tc.args, name, err)
 		}
 	}
 }

@@ -1,3 +1,5 @@
+import { Call } from "@wailsio/runtime";
+
 export interface Contact {
   id: string;
   name: string;
@@ -84,16 +86,39 @@ interface API {
   Preview(blob: string): Promise<string>;
   SaveAttachment(blob: string): Promise<void>;
 }
-declare global {
-  interface Window {
-    go: { main: { Desktop: API } };
-    runtime: {
-      EventsOn(event: string, fn: (...args: any[]) => void): () => void;
-      OnFileDrop(fn: () => void, useTarget: boolean): void;
-    };
-  }
+function bind<K extends keyof API>(method: K) {
+  return (...args: Parameters<API[K]>) => Call.ByName(`main.Desktop.${method}`, ...args);
 }
-export const api = window.go.main.Desktop;
+
+export const api: API = {
+  State: bind("State"),
+  Open: bind("Open"),
+  Lock: bind("Lock"),
+  Activity: bind("Activity"),
+  Select: bind("Select"),
+  Text: bind("Text"),
+  Remove: bind("Remove"),
+  Trust: bind("Trust"),
+  Password: bind("Password"),
+  Settings: bind("Settings"),
+  Cancel: bind("Cancel"),
+  Estimate: bind("Estimate"),
+  ChooseBackupDestination: bind("ChooseBackupDestination"),
+  Backup: bind("Backup"),
+  ReviewRestore: bind("ReviewRestore"),
+  FinishRestore: bind("FinishRestore"),
+  CopyIdentity: bind("CopyIdentity"),
+  ChooseIdentityFolder: bind("ChooseIdentityFolder"),
+  ExportIdentity: bind("ExportIdentity"),
+  AttachFiles: bind("AttachFiles"),
+  Post: bind("Post"),
+  ExportSelection: bind("ExportSelection"),
+  Pick: bind("Pick"),
+  Paste: bind("Paste"),
+  Decide: bind("Decide"),
+  Preview: bind("Preview"),
+  SaveAttachment: bind("SaveAttachment"),
+};
 export const size = (n: number) =>
   n < 1024
     ? `${n} B`

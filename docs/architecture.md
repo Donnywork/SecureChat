@@ -17,4 +17,4 @@ Malware on an unlocked endpoint can read plaintext. OS swap, crash dumps, clipbo
 
 ## Target hosts
 
-The macOS ARM64 and Ubuntu ARM64 builds passed native window smoke tests. The GTK test also ran with the container network disconnected. A scan of the isolated Linux XDG profile after exit found no synthetic display-name marker. Native Windows runtime validation and distribution signing remain outstanding. The package table records the scope of local testing. [Build and validation](../README.md#build-and-run)
+The Wails 3.1.0 build passed native window smoke tests on macOS ARM64 and under GTK3 on Debian ARM64. The earlier Ubuntu offline and profile-residue checks used Wails 2. Native Windows runtime validation and distribution signing remain outstanding. [Build and validation](../README.md#build-and-run)

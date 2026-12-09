@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"embed"
 	"errors"
 	"flag"
@@ -11,26 +10,39 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 
 	"securechat/internal/profilelock"
 
-	"github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	"github.com/wailsapp/wails/v2/pkg/options/mac"
-	"github.com/wailsapp/wails/v2/pkg/options/windows"
-	rt "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 //go:embed all:frontend/dist
 var embedded embed.FS
 
 // Set only by the desktop smoke-test build tag.
-var smokeSetup func(*Desktop, *options.App) func()
+var smokeSetup func(*Desktop, *application.Options) func()
+
+var smokeReady func(*application.WebviewWindow)
+
+func openFolder(title, directory string) (string, error) {
+	app := application.Get()
+	win, _ := app.Window.GetByName("main")
+	return app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+		Window: win, Title: title, Directory: directory, CanChooseDirectories: true, CanCreateDirectories: true,
+	}).PromptForSingleSelection()
+}
+
+func saveFile(title, filename string) (string, error) {
+	app := application.Get()
+	win, _ := app.Window.GetByName("main")
+	return app.Dialog.SaveFileWithOptions(&application.SaveFileDialogOptions{
+		Window: win, Title: title, Filename: filename, CanCreateDirectories: true,
+	}).PromptForSingleSelection()
+}
 
 func main() {
-	name, forward, err := launchArgs(os.Args[1:], wailsDevFlags, os.Stderr)
+	name, err := launchArgs(os.Args[1:], os.Stderr)
 	if errors.Is(err, flag.ErrHelp) {
 		return
 	}
@@ -38,7 +50,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	os.Args = append(os.Args[:1], forward...)
 	root, err := os.UserConfigDir()
 	if err != nil {
 		panic("user profile unavailable")
@@ -57,26 +68,45 @@ func main() {
 	if err != nil {
 		panic("home directory unavailable")
 	}
-	d := &Desktop{path: filepath.Join(p.dir, "vault"), dataRoot: dataRoot, exchangeDir: filepath.Join(home, "Secure Chat Exports"), pickFolder: rt.OpenDirectoryDialog, pickFiles: rt.OpenMultipleFilesDialog, saveDialog: rt.SaveFileDialog}
-	app := &options.App{
-		Title: p.title, Width: 1180, Height: 780, MinWidth: 720, MinHeight: 530,
-		AssetServer: &assetserver.Options{Assets: assets}, OnStartup: d.start,
-		OnShutdown: func(context.Context) { d.Cancel(); d.mu.Lock(); defer d.mu.Unlock(); d.closeSession() },
-		Bind:       []interface{}{d},
-		// WebView2 supplies native file objects to its DOM drop handler. GTK and
-		// AppKit receive their drops on the native window instead.
-		DragAndDrop:        &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: runtime.GOOS != "windows"},
-		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: p.lockID}, Mac: &mac.Options{ContentProtection: true},
+	d := &Desktop{
+		path: filepath.Join(p.dir, "vault"), dataRoot: dataRoot,
+		exchangeDir: filepath.Join(home, "Secure Chat Exports"),
+		pickFolder:  openFolder, saveDialog: saveFile,
+	}
+	openFiles := func(title string) *application.OpenFileDialogStruct {
+		app := application.Get()
+		win, _ := app.Window.GetByName("main")
+		return app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{Window: win, Title: title, CanChooseFiles: true})
+	}
+	d.pickFiles = func(title string) ([]string, error) { return openFiles(title).PromptForMultipleSelection() }
+	d.pickFile = func(title string) (string, error) { return openFiles(title).PromptForSingleSelection() }
+	opts := application.Options{
+		Name:       "Secure Chat",
+		Assets:     application.AssetOptions{Handler: application.BundledAssetFileServer(assets), DisableLogging: true},
+		Services:   []application.Service{application.NewService(d)},
+		OnShutdown: func() { d.Cancel(); d.mu.Lock(); defer d.mu.Unlock(); d.closeSession() },
+		Mac:        application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: p.lockID,
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				if win, ok := application.Get().Window.GetByName("main"); ok {
+					win.UnMinimise()
+					win.Show()
+					win.Focus()
+				}
+			},
+		},
 	}
 	if name != "" {
-		app.Windows = &windows.Options{WebviewUserDataPath: filepath.Join(p.dir, "webview")}
+		opts.Windows.WebviewUserDataPath = filepath.Join(p.dir, "webview")
 	}
 	if smokeSetup != nil {
-		defer smokeSetup(d, app)()
+		defer smokeSetup(d, &opts)()
 	}
 	lock, err := profilelock.Acquire(filepath.Dir(d.path))
 	if errors.Is(err, profilelock.ErrInUse) {
-		fmt.Fprintln(os.Stderr, err)
+		requestProfileWindow(p.lockID)
+		fmt.Fprintf(os.Stderr, "%s is already open. Switch to its existing window.\n", p.title)
 		return
 	}
 	if err != nil {
@@ -84,9 +114,23 @@ func main() {
 		os.Exit(1)
 	}
 	defer lock.Close()
-	err = wails.Run(app)
-	if err != nil {
-		println("Secure Chat could not start")
+	app := application.New(opts)
+	d.emit = app.Event.Emit
+	d.copyText = app.Clipboard.SetText
+	d.start(app.Context())
+	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name: "main", Title: p.title, URL: "/",
+		Width: 1180, Height: 780, MinWidth: 720, MinHeight: 530,
+		EnableFileDrop: true, ContentProtectionEnabled: true,
+	})
+	win.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
+		d.importPaths(e.Context().DroppedFiles())
+	})
+	if smokeReady != nil {
+		win.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) { smokeReady(win) })
+	}
+	if err := app.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "Secure Chat could not start:", err)
 		os.Exit(1)
 	}
 }

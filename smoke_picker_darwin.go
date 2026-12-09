@@ -35,26 +35,23 @@ static bool observedPicker(void) { return atomic_load(&sawPicker); }
 import "C"
 
 import (
-	"context"
 	"errors"
 	"fmt"
-
-	rt "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 func init() {
-	cancelSmokeFolder = func(ctx context.Context, opts rt.OpenDialogOptions) (string, error) {
+	cancelSmokeFolder = func(title, directory string) (string, error) {
 		C.watchPicker(true)
-		path, err := rt.OpenDirectoryDialog(ctx, opts)
+		path, err := openFolder(title, directory)
 		if !C.observedPicker() {
 			return "", errors.New("macOS folder browser did not appear")
 		}
 		fmt.Println("Native macOS folder browser appeared and was cancelled")
 		return path, err
 	}
-	cancelSmokeBackup = func(ctx context.Context, opts rt.SaveDialogOptions) (string, error) {
+	cancelSmokeBackup = func(title, filename string) (string, error) {
 		C.watchPicker(false)
-		path, err := rt.SaveFileDialog(ctx, opts)
+		path, err := saveFile(title, filename)
 		if !C.observedPicker() {
 			return "", errors.New("macOS backup save dialog did not appear")
 		}

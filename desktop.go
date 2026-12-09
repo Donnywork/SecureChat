@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	rt "github.com/wailsapp/wails/v2/pkg/runtime"
 	"securechat/internal/chat"
 	"securechat/internal/vault"
 )
@@ -23,9 +22,12 @@ type Desktop struct {
 	exchangeDir    string // Shared destination for explicitly exported public identities.
 	identityFolder string // Last folder the user selected in the native folder chooser.
 	backupPath     string // Backup destination selected for the current session.
-	pickFolder     func(context.Context, rt.OpenDialogOptions) (string, error)
-	pickFiles      func(context.Context, rt.OpenDialogOptions) ([]string, error)
-	saveDialog     func(context.Context, rt.SaveDialogOptions) (string, error)
+	pickFolder     func(title, directory string) (string, error)
+	pickFiles      func(title string) ([]string, error)
+	saveDialog     func(title, filename string) (string, error)
+	pickFile       func(title string) (string, error)
+	copyText       func(string) bool
+	emit           func(string, ...any) bool
 	session        *chat.Chat
 	active         string
 	last           time.Time
@@ -58,15 +60,6 @@ var errLocked = errors.New("unlock your vault first")
 
 func (d *Desktop) start(ctx context.Context) {
 	d.ctx = ctx
-	// Native drops carry []string. A renderer-originated JSON event carries
-	// []interface{} and must never grant filesystem access.
-	rt.EventsOn(ctx, "wails:file-drop", func(args ...interface{}) {
-		if len(args) == 3 {
-			if paths, ok := args[2].([]string); ok {
-				d.importPaths(paths)
-			}
-		}
-	})
 	go func() {
 		tick := time.NewTicker(5 * time.Second)
 		defer tick.Stop()
@@ -78,7 +71,7 @@ func (d *Desktop) start(ctx context.Context) {
 				d.mu.Lock()
 				if d.session != nil && d.minutes > 0 && time.Since(d.last) >= time.Duration(d.minutes)*time.Minute {
 					d.closeSession()
-					rt.EventsEmit(ctx, "locked")
+					d.emit("locked")
 				}
 				d.mu.Unlock()
 			}
@@ -104,7 +97,7 @@ func (d *Desktop) Lock() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.closeSession()
-	rt.EventsEmit(d.ctx, "locked")
+	d.emit("locked")
 }
 func (d *Desktop) Activity() { d.mu.Lock(); defer d.mu.Unlock(); d.last = time.Now() }
 func (d *Desktop) with(fn func(*chat.Chat) error) error {
@@ -245,7 +238,7 @@ func (d *Desktop) progress() func(int64) {
 	var last time.Time
 	return func(n int64) {
 		if time.Since(last) > 200*time.Millisecond {
-			rt.EventsEmit(d.ctx, "progress", n)
+			d.emit("progress", n)
 			last = time.Now()
 		}
 	}
@@ -296,7 +289,7 @@ func (d *Desktop) ReviewRestore(password string) (chat.Summary, error) {
 		return out, errors.New("restore requires a new vault")
 	}
 	d.closeSession()
-	file, err := rt.OpenFileDialog(d.ctx, rt.OpenDialogOptions{Title: "Open encrypted backup"})
+	file, err := d.pickFile("Open encrypted backup")
 	if err != nil || file == "" {
 		return out, err
 	}

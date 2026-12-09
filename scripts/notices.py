@@ -23,11 +23,10 @@ collect('SQLCipher-4.21.0', Path('build/sqlcipher-4.21.0'))
 goroot = Path(subprocess.check_output(['go', 'env', 'GOROOT'], text=True).strip())
 collect(subprocess.check_output(['go', 'env', 'GOVERSION'], text=True).strip(),
         goroot if (goroot / 'LICENSE').is_file() else goroot.parent)
-modules = subprocess.check_output(['go', 'list', '-deps', '-tags', 'desktop,production,webkit2_41',
+modules = subprocess.check_output(['go', 'list', '-deps', '-tags', 'desktop,production,gtk3',
                                    '-f', '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}|{{.Dir}}{{end}}{{end}}', '.'], text=True)
 windows_notices = {
-    'github.com/wailsapp/wails/v2': ('internal/frontend/desktop/windows/winc', 'internal/go-common-file-dialog'),
-    'github.com/wailsapp/go-webview2': ('webviewloader',),
+    'github.com/wailsapp/wails/v3': ('internal/webview2/webviewloader', 'internal/go-common-file-dialog'),
 } if subprocess.check_output(['go', 'env', 'GOOS'], text=True).strip() == 'windows' else {}
 for line in sorted(set(modules.splitlines()) - {''}):
     name, path = line.split('|')

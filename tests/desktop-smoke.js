@@ -1,6 +1,9 @@
 async function desktopSmoke(identity) {
-  const api = window.go.main.Desktop;
-  const refresh = () => window.runtime.EventsEmit("imports", "");
+  const { Call, Events } = await import("/wails/runtime.js");
+  const api = new Proxy({}, {
+    get: (_, method) => (...args) => Call.ByName(`main.Desktop.${method}`, ...args),
+  });
+  const refresh = () => Events.Emit("imports", "");
   const has = (text) => document.body.innerText.includes(text);
   const button = (name, root = document) => [...root.querySelectorAll('button, [role="menuitem"]')].find(b => (b.getAttribute("aria-label") || b.textContent) === name);
   const editor = () => document.querySelector('textarea[aria-label="Message"]');
@@ -148,8 +151,8 @@ async function desktopSmoke(identity) {
     await until(() => button("Save encrypted backup")?.matches(":enabled"), "enabled backup save");
     button("Save encrypted backup").click();
     await until(() => has("Backup saved to") && has("smoke.pqbackup"), "saved backup path");
-    window.runtime.EventsEmit("smoke-result", "ok");
+    Events.Emit("smoke-result", "ok");
   } catch (err) {
-    window.runtime.EventsEmit("smoke-result", String(err));
+    Events.Emit("smoke-result", String(err));
   }
 }
