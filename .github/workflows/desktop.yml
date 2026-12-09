@@ -62,7 +62,6 @@ jobs:
         with:
           ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
-      - uses: ./.github/actions/setup
       - if: runner.os == 'Linux'
         uses: ./.github/actions/install-linux
       - if: runner.os == 'Windows'
@@ -71,6 +70,7 @@ jobs:
           msystem: ${{ matrix.msystem }}
           path-type: inherit
           install: make perl tar curl diffutils tcl ${{ matrix.packages }}
+      - uses: ./.github/actions/setup
       - name: Install the Windows installer compiler on ARM64
         if: matrix.os == 'windows' && matrix.arch == 'arm64'
         shell: pwsh
