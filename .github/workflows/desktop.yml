@@ -28,13 +28,11 @@ jobs:
       - name: Lint GitHub Actions workflows
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev tcl-dev xvfb xauth dbus-x11
-      - run: make fmt-check lint check
-      - name: Exercise the GTK desktop in a virtual display
-        run: dbus-run-session -- xvfb-run -a make smoke
+      - name: Check formatting, lint, test and exercise the GTK desktop
+        run: dbus-run-session -- xvfb-run -a make fmt-check lint check smoke
 
   package:
     name: Package ${{ matrix.os }} / ${{ matrix.arch }}
-    needs: quality
     strategy:
       fail-fast: false
       matrix:
