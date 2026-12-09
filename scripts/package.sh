@@ -2,9 +2,20 @@
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p build/packages
+version=$(cat version.txt)
 python3 - <<'PY'
+import json
 from pathlib import Path
+import plistlib
+import re
 
+version = Path('version.txt').read_text().strip()
+plist = plistlib.loads(Path('packaging/Info.plist').read_bytes())
+if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) or any(value != version for value in (
+        plist['CFBundleShortVersionString'], plist['CFBundleVersion'],
+        json.loads(Path('frontend/package.json').read_text())['version'],
+        json.loads(Path('.release-please-manifest.json').read_text())['.'])):
+    raise SystemExit('release versions disagree across package metadata')
 binary = Path('build/secure-chat').read_bytes()
 for directory in (Path.cwd(), Path.home()):
     for prefix in {str(directory), directory.as_posix()}:
@@ -35,18 +46,23 @@ case "$(uname -s)" in
     mv "$stage/notices" "$dest/usr/share/doc/secure-chat/"
     cat >"$dest/DEBIAN/control" <<EOF
 Package: secure-chat
-Version: 0.1.0
+Version: $version
 Architecture: $arch
 Maintainer: Secure Chat project
 Depends: libgtk-3-0, libwebkit2gtk-4.1-0
 Description: Offline signed and encrypted desktop messaging
 EOF
-    artifact="secure-chat_0.1.0_$arch.deb"
+    artifact="secure-chat_${version}_$arch.deb"
     dpkg-deb --root-owner-group --build "$dest" "build/packages/$artifact"
     ;;
- MINGW*|MSYS*)
-    SC_PACKAGE_STAGE="${stage##*/}" makensis packaging/windows.nsi
-    artifact=SecureChat-windows-x64.exe
+ MINGW*|MSYS*|CLANGARM64*|UCRT64*)
+    case "$(go env GOARCH)" in
+        amd64) arch=x64 ;;
+        arm64) arch=arm64 ;;
+        *) echo 'Unsupported Windows architecture' >&2; exit 1 ;;
+    esac
+    artifact="SecureChat-windows-$arch.exe"
+    SC_PACKAGE_STAGE="${stage##*/}" SC_INSTALLER="$artifact" SC_VERSION="$version" makensis packaging/windows.nsi
     ;;
  *) exit 1 ;;
 esac

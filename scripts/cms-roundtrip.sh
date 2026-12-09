@@ -1,6 +1,8 @@
 #!/bin/sh
 # Interoperability probe with disposable keys and synthetic binary content.
 set -eu
+# Keep MSYS2 from rewriting OpenSSL's /CN=... test subjects as local paths.
+export MSYS2_ARG_CONV_EXCL="/CN=${MSYS2_ARG_CONV_EXCL:+;$MSYS2_ARG_CONV_EXCL}"
 umask 077
 cd "$(dirname "$0")/.."
 ssl=${OPENSSL_BIN:-$PWD/build/native/bin/openssl}

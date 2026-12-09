@@ -1,6 +1,10 @@
 Unicode True
 Name "Secure Chat"
-OutFile "..\build\packages\SecureChat-windows-x64.exe"
+OutFile "..\build\packages\$%SC_INSTALLER%"
+VIProductVersion "$%SC_VERSION%.0"
+VIAddVersionKey "ProductName" "Secure Chat"
+VIAddVersionKey "FileDescription" "Secure Chat Installer"
+VIAddVersionKey "FileVersion" "$%SC_VERSION%"
 InstallDir "$LOCALAPPDATA\Programs\Secure Chat"
 RequestExecutionLevel user
 Page directory

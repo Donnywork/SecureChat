@@ -37,7 +37,19 @@ Open the `.dmg` and copy Secure Chat to Applications on macOS. On Ubuntu, instal
 | Linux ARM64 | The Go race tests, CMS round trip, sanitizers, and GTK3/WebKit smoke test passed in a Debian container. The GUI test used a virtual display with WebKit’s process sandbox disabled for that run. The earlier Ubuntu 24.04 offline installer test used Wails 2. |
 | Windows x64 | The Wails 3.1.0 WebView2 integration cross-compiled. The previous installer used Wails 2. The upgraded app still needs native Windows installation and UI testing. |
 
-For public macOS distribution, set `MAC_SIGN_ID` to a Developer ID Application identity when packaging. Submit the DMG using `xcrun notarytool submit` with an authorized keychain profile, staple the accepted ticket with `xcrun stapler staple`, and regenerate the checksum. The build host has no distribution signing identity. The GitHub Actions packaging workflow runs on manual dispatch.
+For public macOS distribution, set `MAC_SIGN_ID` to a Developer ID Application identity when packaging. Submit the DMG using `xcrun notarytool submit` with an authorized keychain profile, staple the accepted ticket with `xcrun stapler staple`, and regenerate the checksum. The build host has no distribution signing identity.
+
+## Continuous integration and releases
+
+Pull requests and pushes to `main` run formatting, lint, type checks, the Go tests, CMS interoperability, the C sanitizers, and a Linux desktop smoke test. You can run the same checks locally with `make fmt-check lint check smoke`. The six packaging jobs each run Go tests, perform a CMS round trip, verify the executable architecture, and check the installer checksum. Windows ARM64 runs the regular Go test suite because Go's race detector supports AMD64 on Windows.
+
+| Platform | AMD64 | ARM64 |
+| --- | --- | --- |
+| Linux | Debian package | Debian package |
+| macOS | Intel DMG | Apple silicon DMG |
+| Windows | x64 NSIS installer | ARM64 app in an NSIS installer |
+
+Release Please opens a version and changelog PR on `main` for Conventional Commits such as `fix: …` and `feat: …`. Enable **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests** for the default token, or supply a suitably scoped `RELEASE_PLEASE_TOKEN`. Merging the release PR creates a draft. The release workflow builds the draft's exact commit and publishes it after all six installers and their SHA-256 files pass verification. To retry a draft, run the **Release** workflow on `main` with its existing tag. **Desktop CI** can also be run manually to build downloadable workflow artifacts.
 
 ## Verification
 

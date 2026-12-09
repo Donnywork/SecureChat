@@ -24,12 +24,13 @@ if [ ! -f "$source/.recipe" ] || [ "$(cat "$source/.recipe")" != "$recipe" ]; th
     mv "$stage/$name" "$source"
 fi
 cd "$source"
-case "$(uname -s)-$(uname -m)" in
+case "${MSYSTEM:-$(uname -s)}-$(uname -m)" in
     Darwin-arm64) target=darwin64-arm64-cc ;;
     Darwin-x86_64) target=darwin64-x86_64-cc ;;
     Linux-x86_64) target=linux-x86_64 ;;
     Linux-aarch64) target=linux-aarch64 ;;
-    MINGW*-x86_64|MSYS*-x86_64) target=mingw64 ;;
+    CLANGARM64-*) target=mingwarm64 ;;
+    UCRT64-x86_64|MINGW*-x86_64|MSYS*-x86_64) target=mingw64 ;;
     *) echo 'Unsupported build host' >&2; exit 1 ;;
 esac
 # OpenSSL compiles its prefix into libcrypto. Keep local staging paths separate.

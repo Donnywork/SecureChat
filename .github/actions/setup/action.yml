@@ -1,0 +1,13 @@
+name: Set up desktop toolchains
+description: Install the Go, Node and pnpm versions used by Secure Chat.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 26.15.0
+    - shell: bash
+      run: npm install --global "$(node -p 'require("./frontend/package.json").packageManager')"
