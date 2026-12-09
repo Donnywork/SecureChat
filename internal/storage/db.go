@@ -64,7 +64,7 @@ func Open(path string, key []byte, create bool) (*DB, error) {
 			d.Close()
 			return nil, err
 		}
-		if query == "PRAGMA cipher_version" && (len(rows) != 1 || !strings.HasPrefix(string(rows[0][0]), "4.20.0 ")) {
+		if query == "PRAGMA cipher_version" && (len(rows) != 1 || !strings.HasPrefix(string(rows[0][0]), "4.21.0 ")) {
 			d.Close()
 			return nil, errors.New("unexpected SQLCipher version")
 		}

@@ -3,8 +3,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD/build
-version=4.1.0
-sha=50c17baf54cb008f6ce42d50deb4b28050a1aad711636cabd4b241c7e90cc2fd
+version=4.1.1
+sha=cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62
 name=openssl-$version
 archive=$root/downloads/$name.tar.gz
 mkdir -p "$root/downloads"
@@ -13,25 +13,12 @@ if [ ! -f "$archive" ]; then
     mv "$archive.part" "$archive"
 fi
 printf '%s  %s\n' "$sha" "$archive" | shasum -a 256 -c -
-source=$root/$name-sc1
-recipe=$(cat scripts/openssl-fixes.lock scripts/build-openssl.sh | shasum -a 256 | cut -d ' ' -f 1)
+source=$root/$name
+recipe=$({ cat scripts/build-openssl.sh; echo "${MACOSX_DEPLOYMENT_TARGET:-}"; } | shasum -a 256 | cut -d ' ' -f 1)
 stage=$(mktemp -d "$root/openssl-src.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 if [ ! -f "$source/.recipe" ] || [ "$(cat "$source/.recipe")" != "$recipe" ]; then
     tar -xzf "$archive" -C "$stage"
-    mkdir -p "$root/downloads/openssl-fixes"
-    while read -r advisory commit digest; do
-        fix=$root/downloads/openssl-fixes/$commit
-        if [ ! -f "$fix" ]; then
-            curl -fL --retry 3 "https://github.com/openssl/openssl/commit/$commit.diff" -o "$fix.part"
-            mv "$fix.part" "$fix"
-        fi
-        printf '%s  %s\n' "$digest" "$fix" | shasum -a 256 -c -
-        # The QUIC API integration test in the 124709 fix depends on an
-        # unreleased test harness. Apply all implementation and unit-test hunks.
-        awk '/^diff --git / { include = ($3 != "a/test/quicapitest.c") } include' "$fix" >"$stage/fix.diff"
-        (cd "$stage/$name" && patch --batch -F 0 -p1 <"$stage/fix.diff")
-    done < scripts/openssl-fixes.lock
     printf '%s\n' "$recipe" >"$stage/$name/.recipe"
     if [ -d "$source" ]; then mv "$source" "$stage/previous-build"; fi
     mv "$stage/$name" "$source"

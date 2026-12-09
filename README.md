@@ -59,6 +59,6 @@ On an Apple M5 Pro with 48 GiB RAM, the 1 GiB Go attachment exchange took 14.53 
 
 ## Cryptography and maintenance
 
-The build uses the official OpenSSL 4.1.0 release archive with all twelve upstream implementation fixes listed for 4.1 through November 24, 2026. Each fix has a pinned upstream commit and SHA-256 digest. One later QUIC API integration-test hunk depends on an unreleased test harness. The pinned release suite plus applicable upstream unit-test changes passed 3,209 tests. OpenSSL scheduled 4.1.1 for December 1. On upgrade, replace the release pin, retire superseded patches, rebuild both native libraries, and repeat the CMS and packaging checks. [Patch manifest](scripts/openssl-fixes.lock) · [OpenSSL advisories](https://openssl-library.org/news/vulnerabilities-4.1/) · [Official releases](https://openssl-library.org/source/)
+The build verifies the SHA-256 digests of the OpenSSL 4.1.1 and SQLCipher 4.21.0 release archives before compiling them. [OpenSSL releases](https://openssl-library.org/source/) · [SQLCipher releases](https://github.com/sqlcipher/sqlcipher/releases)
 
 The remaining dependency versions and integrity hashes are in `go.mod`, `go.sum`, `frontend/pnpm-lock.yaml`, and `scripts/build-sqlcipher.sh`. Review security advisories and the small WebView privacy integrations when updating dependencies. [Threat model and architecture](docs/architecture.md) · [Wire profile](docs/formats.md) · [Project requirements](project.md)

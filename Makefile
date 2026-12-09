@@ -41,11 +41,11 @@ native_flags = CGO_CPPFLAGS="$(CGO_CPPFLAGS) -DPQ_NATIVE_BUILD_`shasum -a 256 bu
 
 openssl: build/native/bin/openssl
 
-build/native/bin/openssl: scripts/build-openssl.sh scripts/openssl-fixes.lock
+build/native/bin/openssl: scripts/build-openssl.sh
 	sh scripts/build-openssl.sh
 
 openssl-test: openssl
-	$(MAKE) -C build/openssl-4.1.0-sc1 test
+	$(MAKE) -C build/openssl-4.1.1 test
 
 cms-test: openssl
 	sh scripts/cms-roundtrip.sh
