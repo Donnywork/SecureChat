@@ -22,6 +22,7 @@ type Desktop struct {
 	dataRoot       string // Exclude all profiles from user-selected export destinations.
 	exchangeDir    string // Shared destination for explicitly exported public identities.
 	identityFolder string // Last folder the user selected in the native folder chooser.
+	backupPath     string // Backup destination selected for the current session.
 	pickFolder     func(context.Context, rt.OpenDialogOptions) (string, error)
 	pickFiles      func(context.Context, rt.OpenDialogOptions) ([]string, error)
 	saveDialog     func(context.Context, rt.SaveDialogOptions) (string, error)
@@ -91,6 +92,7 @@ func (d *Desktop) closeSession() {
 	}
 	d.active = ""
 	d.identityFolder = ""
+	d.backupPath = ""
 	d.pending = nil
 	if d.staging != "" {
 		os.RemoveAll(d.staging)
@@ -253,15 +255,37 @@ func (d *Desktop) Estimate(s chat.Selection) (chat.Summary, error) {
 	err := d.with(func(c *chat.Chat) error { var err error; out, err = c.Estimate(s); return err })
 	return out, err
 }
-func (d *Desktop) Backup(password string, s chat.Selection) error {
-	return d.with(func(c *chat.Chat) error {
-		path, err := d.savePath("Export encrypted backup", "backup-"+time.Now().Format("2006-01-02")+".pqbackup")
+func (d *Desktop) ChooseBackupDestination() (string, error) {
+	var destination string
+	err := d.with(func(_ *chat.Chat) error {
+		path, err := d.savePath("Choose backup save location", "backup-"+time.Now().Format("2006-01-02")+".pqbackup")
 		if err != nil {
 			return err
 		}
+		if _, err := exportDirectory(d.dataRoot, path); err != nil {
+			return err
+		}
+		d.backupPath = path
+		destination = path
+		return nil
+	})
+	return destination, err
+}
+
+func (d *Desktop) Backup(password string, s chat.Selection, destination string) error {
+	return d.with(func(c *chat.Chat) error {
+		if destination == "" || destination != d.backupPath {
+			return errors.New("choose a backup save location first")
+		}
 		ctx, end := d.job()
 		defer end()
-		return saveOutsideProfiles(d.dataRoot, path, func(w io.Writer) error { return c.Backup(ctx, password, s, w, d.progress()) })
+		if err := saveOutsideProfiles(d.dataRoot, destination, func(w io.Writer) error {
+			return c.Backup(ctx, password, s, w, d.progress())
+		}); err != nil {
+			return err
+		}
+		d.backupPath = ""
+		return nil
 	})
 }
 func (d *Desktop) ReviewRestore(password string) (chat.Summary, error) {

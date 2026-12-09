@@ -264,9 +264,12 @@ func TestSaveDialogCanOutliveSession(t *testing.T) {
 		// Reopening the same vault must not authorize the previous session's dialog.
 		return output, d.Open("", "test password", "", false)
 	}
-	err := d.Backup("test password", chat.Selection{All: true})
+	destination, err := d.ChooseBackupDestination()
 	if !errors.Is(err, errCancel) {
 		t.Fatal("stale dialog was not cancelled", err)
+	}
+	if destination != "" || d.Backup("test password", chat.Selection{All: true}, output) == nil {
+		t.Fatal("stale dialog authorized a backup")
 	}
 	if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("stale dialog published a backup", err)

@@ -1,5 +1,12 @@
 import { useRef, useState } from "react";
-import { Button, Checkbox, FormControlLabel, TextField } from "@mui/material";
+import {
+  Button,
+  Checkbox,
+  FormControlLabel,
+  Tab,
+  Tabs,
+  TextField,
+} from "@mui/material";
 import {
   api,
   size,
@@ -20,6 +27,102 @@ export function Fingerprints({ c }: { c: Contact }) {
   );
 }
 type Run = (fn: () => Promise<unknown>, cancellable?: boolean) => Promise<void>;
+
+export function ImportPanel({
+  run,
+  busy,
+  report,
+  imported,
+  clearError,
+}: {
+  run: Run;
+  busy: boolean;
+  report: string;
+  imported: (result: string) => void;
+  clearError: () => void;
+}) {
+  const [method, choose] = useState<"files" | "text">("files");
+  const [text, edit] = useState("");
+  return (
+    <section className="fields">
+      <Tabs
+        value={method}
+        aria-label="Import method"
+        onChange={(_, value) => {
+          choose(value);
+          clearError();
+        }}
+      >
+        <Tab
+          id="import-files-tab"
+          aria-controls="import-files"
+          label="Files"
+          value="files"
+          disabled={busy}
+        />
+        <Tab
+          id="import-text-tab"
+          aria-controls="import-text"
+          label="Paste text"
+          value="text"
+          disabled={busy}
+        />
+      </Tabs>
+      <div
+        id="import-files"
+        role="tabpanel"
+        aria-labelledby="import-files-tab"
+        hidden={method !== "files"}
+      >
+        <p>Choose message or identity files, or drop them into the window.</p>
+        <Button
+          variant="outlined"
+          disabled={busy}
+          onClick={() => run(() => api.Pick())}
+        >
+          Choose files
+        </Button>
+        {report && (
+          <div className="import-results">
+            <h3>Last file import</h3>
+            <pre>{report}</pre>
+          </div>
+        )}
+      </div>
+      <div
+        id="import-text"
+        role="tabpanel"
+        aria-labelledby="import-text-tab"
+        hidden={method !== "text"}
+      >
+        <label className="import-text-label" htmlFor="import-pasted-text">
+          Paste an encrypted message or public identity
+        </label>
+        <p id="import-text-help">Include the BEGIN and END lines.</p>
+        <textarea
+          id="import-pasted-text"
+          className="import-textbox"
+          aria-describedby="import-text-help"
+          rows={5}
+          value={text}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoComplete="off"
+          readOnly={busy}
+          onChange={(e) => edit(e.target.value)}
+        />
+        <Button
+          variant="contained"
+          disabled={busy || !text.trim()}
+          onClick={() => run(async () => imported(await api.Paste(text)))}
+        >
+          Import text
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 export function SummaryLine({ s }: { s: Summary }) {
   return (
     <p className="notice">
@@ -50,6 +153,8 @@ export function Backup({
   const [review, show] = useState<{ selection: Selection; summary: Summary }>();
   const revision = useRef(0);
   const [pass, password] = useState("");
+  const [destination, setDestination] = useState("");
+  const [savedPath, setSavedPath] = useState("");
   const change = (next: Selection) => {
     revision.current++;
     show(undefined);
@@ -111,6 +216,25 @@ export function Backup({
           exported from this backup.
         </p>
       )}
+      <fieldset className="destination" disabled={busy}>
+        <legend>Save location</legend>
+        <div className="folder-controls">
+          <span className="backup-path">
+            {destination || "Choose where to save the .pqbackup file."}
+          </span>
+          <Button
+            variant="outlined"
+            onClick={() =>
+              run(async () => {
+                setDestination(await api.ChooseBackupDestination());
+                setSavedPath("");
+              })
+            }
+          >
+            {destination ? "Change location…" : "Choose location…"}
+          </Button>
+        </div>
+      </fieldset>
       <Button
         disabled={busy}
         onClick={() =>
@@ -124,31 +248,39 @@ export function Backup({
         Review selection
       </Button>
       {review && (
-        <>
+        <div className="backup-review">
           <SummaryLine s={review.summary} />
           <TextField
             fullWidth
             type="password"
             label="Current master password"
+            autoComplete="off"
             value={pass}
             onChange={(e) => password(e.target.value)}
           />
           <Button
             variant="contained"
-            disabled={busy || !pass}
+            disabled={busy || !pass || !destination}
             onClick={() =>
               run(async () => {
                 try {
-                  await api.Backup(pass, review.selection);
+                  await api.Backup(pass, review.selection, destination);
+                  setSavedPath(destination);
+                  setDestination("");
                 } finally {
                   password("");
                 }
               }, true)
             }
           >
-            Export encrypted backup
+            Save encrypted backup
           </Button>
-        </>
+        </div>
+      )}
+      {savedPath && (
+        <p className="notice backup-path" role="status">
+          Backup saved to {savedPath}
+        </p>
       )}
       <RestoreHelp />
     </section>

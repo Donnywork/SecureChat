@@ -12,7 +12,6 @@ import {
   DialogTitle,
   LinearProgress,
   Snackbar,
-  TextField,
   ThemeProvider,
   useMediaQuery,
 } from "@mui/material";
@@ -29,7 +28,7 @@ import {
 } from "lucide-react";
 import "./style.css";
 import { api, size, type Contact, type View } from "./api";
-import { Backup, Fingerprints, Gate, Settings } from "./dialogs";
+import { Backup, Fingerprints, Gate, ImportPanel, Settings } from "./dialogs";
 import { IdentityPanel } from "./identity";
 import { MessageExport } from "./message-export";
 
@@ -65,7 +64,6 @@ function App() {
       sidebarToggleRef.current?.focus();
     priorSidebarOpen.current = sidebarOpen;
   }, [sidebarOpen]);
-  const [paste, typePaste] = useState("");
   const [text, type] = useState("");
   const [contact, inspect] = useState<Contact>();
   const [preview, image] = useState("");
@@ -101,7 +99,6 @@ function App() {
     set(undefined);
     type("");
     open("");
-    typePaste("");
     inspect(undefined);
     image("");
     confirmSave("");
@@ -289,7 +286,6 @@ function App() {
   const close = () => {
     open("");
     inspect(undefined);
-    typePaste("");
     setFailure("");
   };
   const candidate = v?.approvals?.[0];
@@ -689,44 +685,16 @@ function App() {
                 {panel === "My identity" ? (
                   <IdentityPanel self={v.self} />
                 ) : panel === "Import" ? (
-                  <div className="fields">
-                    <p>
-                      Select .pqbatch bundles, .pqmsg messages or identity
-                      files, or drop them into the window. Each message goes to
-                      its sender’s conversation.
-                    </p>
-                    <Button
-                      variant="outlined"
-                      onClick={() => run(() => api.Pick())}
-                    >
-                      Choose files
-                    </Button>
-                    <TextField
-                      multiline
-                      minRows={3}
-                      label="Armored text"
-                      value={paste}
-                      onChange={(e) => typePaste(e.target.value)}
-                    />
-                    <Button
-                      disabled={!paste}
-                      onClick={() =>
-                        run(async () => {
-                          tell(await api.Paste(paste));
-                          typePaste("");
-                          open("");
-                        })
-                      }
-                    >
-                      Import text
-                    </Button>
-                    {importReport && (
-                      <div className="import-results">
-                        <h3>Last file import</h3>
-                        <pre>{importReport}</pre>
-                      </div>
-                    )}
-                  </div>
+                  <ImportPanel
+                    run={run}
+                    busy={busy}
+                    report={importReport}
+                    clearError={() => setFailure("")}
+                    imported={(result) => {
+                      tell(result);
+                      close();
+                    }}
+                  />
                 ) : panel === "Contacts" ? (
                   <>
                     <Button onClick={() => open("Import")}>

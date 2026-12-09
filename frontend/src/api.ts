@@ -68,7 +68,8 @@ interface API {
   Settings(minutes: number, theme: string): Promise<void>;
   Cancel(): Promise<void>;
   Estimate(s: Selection): Promise<Summary>;
-  Backup(password: string, s: Selection): Promise<void>;
+  ChooseBackupDestination(): Promise<string>;
+  Backup(password: string, s: Selection, destination: string): Promise<void>;
   ReviewRestore(password: string): Promise<Summary>;
   FinishRestore(accept: boolean): Promise<void>;
   CopyIdentity(): Promise<void>;
@@ -76,11 +77,7 @@ interface API {
   ExportIdentity(location: "exports" | "downloads" | "chosen"): Promise<string>;
   AttachFiles(contact: string): Promise<string>;
   Post(contact: string): Promise<void>;
-  ExportSelection(
-    contact: string,
-    ids: string[],
-    copy: boolean,
-  ): Promise<string>;
+  ExportSelection(contact: string, ids: string[]): Promise<string>;
   Pick(): Promise<void>;
   Paste(text: string): Promise<string>;
   Decide(id: string, accept: boolean): Promise<void>;

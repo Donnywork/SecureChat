@@ -21,8 +21,9 @@ import (
 //go:embed tests/desktop-smoke.js
 var desktopSmoke string
 
-// macOS exercises the real AppKit sheet on the first Browse action.
+// macOS exercises the real AppKit sheets on the first location choices.
 var cancelSmokeFolder = func(context.Context, rt.OpenDialogOptions) (string, error) { return "", nil }
+var cancelSmokeBackup = func(context.Context, rt.SaveDialogOptions) (string, error) { return "", nil }
 
 // Exercise the embedded assets, Wails bindings and actual native WebView in
 // an isolated profile. This code is excluded from the distributed executable.
@@ -62,8 +63,16 @@ func init() {
 		}
 		identity := pem.EncodeToMemory(&pem.Block{Type: "PQ IDENTITY", Bytes: peer.session.Bundle})
 		bundlePath := filepath.Join(root, "roundtrip.pqbatch")
-		saveCount := 0
-		d.saveDialog = func(_ context.Context, opts rt.SaveDialogOptions) (string, error) {
+		backupPath := filepath.Join(root, "smoke.pqbackup")
+		saveCount, backupChoices := 0, 0
+		d.saveDialog = func(ctx context.Context, opts rt.SaveDialogOptions) (string, error) {
+			if filepath.Ext(opts.DefaultFilename) == ".pqbackup" {
+				backupChoices++
+				if backupChoices == 1 {
+					return cancelSmokeBackup(ctx, opts)
+				}
+				return backupPath, nil
+			}
 			saveCount++
 			if filepath.Ext(opts.DefaultFilename) != ".pqbatch" {
 				return "", fmt.Errorf("expected multi-message file")
@@ -96,6 +105,15 @@ func init() {
 						if saveCount != 2 {
 							return fmt.Errorf("expected one cancelled and one successful batch save, got %d", saveCount)
 						}
+						backup, err := os.Open(backupPath)
+						if err != nil {
+							return err
+						}
+						defer backup.Close()
+						summary, err := chat.Restore(d.ctx, filepath.Join(root, "restored"), "smoke password", backup, nil)
+						if err != nil || summary.Messages != 3 || summary.Drafts != 1 {
+							return fmt.Errorf("backup did not restore three messages and one draft: %v", err)
+						}
 						report := peer.importBatch([]string{bundlePath})
 						if len(peer.pending) != 1 || len(peer.pending[0].blobs) != 2 {
 							return fmt.Errorf("expected one identity review for both messages: %v", report)
@@ -120,7 +138,7 @@ func init() {
 						data = []interface{}{err.Error()}
 					}
 				}
-				fmt.Println("Native WebView lifecycle, public identity file and composer export:", data)
+				fmt.Println("Native WebView lifecycle, paste import, message selection, and backup:", data)
 				rt.Quit(ctx)
 			})
 			rt.WindowExecJS(ctx, "("+desktopSmoke+")("+strconv.Quote(string(identity))+")")

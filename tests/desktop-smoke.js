@@ -2,8 +2,9 @@ async function desktopSmoke(identity) {
   const api = window.go.main.Desktop;
   const refresh = () => window.runtime.EventsEmit("imports", "");
   const has = (text) => document.body.innerText.includes(text);
-  const button = (name) => [...document.querySelectorAll('button, [role="menuitem"]')].find(b => (b.getAttribute("aria-label") || b.textContent) === name);
+  const button = (name, root = document) => [...root.querySelectorAll('button, [role="menuitem"]')].find(b => (b.getAttribute("aria-label") || b.textContent) === name);
   const editor = () => document.querySelector('textarea[aria-label="Message"]');
+  const exportChecks = () => [...document.querySelectorAll(".export-list input")];
 
   function until(check, description) {
     if (check()) return Promise.resolve();
@@ -23,12 +24,12 @@ async function desktopSmoke(identity) {
     });
   }
 
-  function edit(value) {
-    const input = editor();
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(input, value);
+  function fill(input, value) {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
+  const edit = (value) => fill(editor(), value);
 
   try {
     await until(() => has("Create your vault"), "onboarding");
@@ -47,16 +48,34 @@ async function desktopSmoke(identity) {
     await until(() => document.querySelector(".identity-result code")?.textContent.endsWith(".pqidentity"), "saved identity file path");
     document.querySelector("details summary").click();
     await until(() => has("Signing fingerprint") && has("Encryption fingerprint"), "both public fingerprints");
-    button("Close").click();
+    button("Close", document.querySelector(".identity-panel").closest('[role="dialog"]')).click();
     await api.Lock();
     await until(() => has("Welcome back"), "locked vault");
     await api.Open("", "smoke password", "", false);
     refresh();
     await until(() => has("Start a conversation"), "reopened vault");
 
-    await api.Paste(identity);
+    button("Import").click();
+    await until(() => button("Paste text"), "paste tab");
+    button("Paste text").click();
+    await until(() => document.querySelector("#import-pasted-text")?.getClientRects().length, "paste input");
+    const paste = document.querySelector("#import-pasted-text");
+    const box = paste.getBoundingClientRect();
+    if (document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) !== paste) throw Error("The paste input is covered");
+    document.querySelector('label[for="import-pasted-text"]').click();
+    if (document.activeElement !== paste || !button("Import text").disabled) throw Error("The paste input did not take focus or allowed an empty import");
+    fill(paste, "partial text");
+    button("Import text").click();
+    await until(() => has("including the BEGIN and END lines") && !button("Import text").disabled, "paste validation");
+    if (paste.value !== "partial text") throw Error("A failed import cleared the paste input");
+    paste.focus();
+    fill(paste, identity);
+    if (document.activeElement !== paste) throw Error("Pasting caused the input to lose focus");
+    button("Import text").click();
+    await until(() => button("Accept identity") && !button("Accept identity").disabled, "pasted identity review");
     const [approval] = (await api.State()).approvals;
-    await api.Decide(approval.token, true);
+    button("Accept identity").click();
+    await until(() => button("Smoke peer"), "accepted identity");
     await api.Select(approval.candidate.id);
     await api.Text(approval.candidate.id, "saved short draft");
     refresh();
@@ -88,16 +107,47 @@ async function desktopSmoke(identity) {
     await until(() => document.querySelectorAll("article").length === 3, "persisted messages");
     edit("unfinished draft");
     document.querySelector("button.export-action").click();
-    await until(() => document.querySelectorAll(".export-list input:checked").length === 3, "three preselected messages");
-    document.querySelectorAll(".export-list input")[2].click();
-    button("Save file…").click();
-    await until(() => has("Export cancelled") && !button("Save file…").disabled, "cancelled batch save");
+    await until(() => exportChecks().filter(c => c.checked).length === 3, "three preselected messages");
+    button("Clear selection").click();
+    await until(() => exportChecks().every(c => !c.checked) && button("Save messages…").disabled, "cleared selection");
+    button("Select unexported").click();
+    await until(() => exportChecks().every(c => c.checked), "selected all unexported messages");
+    exportChecks()[2].click();
+    button("Save 2 messages…").click();
+    await until(() => has("Export cancelled") && !button("Save 2 messages…").disabled, "cancelled batch save");
     if ((await api.State()).messages.some(m => m.exported)) throw Error("Cancellation marked a message exported");
-    button("Save file…").click();
+    button("Save 2 messages…").click();
     await until(() => has("Saved 2 messages") && !document.querySelector(".export-list"), "one published batch");
     await until(() => document.activeElement === document.querySelector("button.export-action"), "keyboard focus after saving");
     const state = await api.State();
     if (state.messages.filter(m => m.exported).length !== 2 || state.messages[2].exported || state.draft.text !== "unfinished draft") throw Error("Export changed unselected messages or draft");
+
+    document.querySelector("button.export-action").click();
+    await until(() => button("Save 1 message…"), "one new message preselected");
+    if (button("Copy armored")) throw Error("The clipboard export is still available");
+    button("Select all").click();
+    await until(() => exportChecks().every(c => c.checked) && button("Save 3 messages…"), "selected previously exported messages");
+    button("Select unexported").click();
+    await until(() => exportChecks().map(c => c.checked).join(",") === "false,false,true", "restored unexported selection");
+    button("Close", document.querySelector(".export-list").closest('[role="dialog"]')).click();
+    await until(() => !document.querySelector(".export-list"), "closed export dialog");
+
+    button("Profile menu").click();
+    await until(() => button("Backup"), "backup menu");
+    button("Backup").click();
+    await until(() => has("Save location") && button("Choose location…"), "backup location before review");
+    button("Choose location…").click();
+    await until(() => button("Choose location…")?.matches(":disabled"), "backup location dialog in progress");
+    await until(() => button("Choose location…")?.matches(":enabled"), "cancelled backup location");
+    button("Choose location…").click();
+    await until(() => button("Change location…")?.matches(":enabled") && has("smoke.pqbackup"), "chosen backup location");
+    button("Review selection").click();
+    await until(() => !document.querySelector(".operation-status") && (button("Save encrypted backup") || document.querySelector(".MuiAlert-standardError")), "finished backup review");
+    if (!button("Save encrypted backup")?.disabled) throw Error(`Backup review did not require a password: ${document.querySelector(".MuiAlert-standardError")?.innerText || "no error shown"}`);
+    fill(document.querySelector('.backup-review input[type="password"]'), "smoke password");
+    await until(() => button("Save encrypted backup")?.matches(":enabled"), "enabled backup save");
+    button("Save encrypted backup").click();
+    await until(() => has("Backup saved to") && has("smoke.pqbackup"), "saved backup path");
     window.runtime.EventsEmit("smoke-result", "ok");
   } catch (err) {
     window.runtime.EventsEmit("smoke-result", String(err));

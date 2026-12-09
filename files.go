@@ -48,27 +48,35 @@ func (d *Desktop) savePath(title, name string) (string, error) {
 	return path, err
 }
 
-func saveOutsideProfiles(dataRoot, path string, write func(io.Writer) error) error {
+func exportDirectory(dataRoot, path string) (string, error) {
 	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
 	if err != nil {
-		return err
+		return "", err
 	}
 	root, err := os.Stat(dataRoot)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// A volume alias can have a different absolute path even after symlink resolution.
 	for current := dir; ; current = filepath.Dir(current) {
 		info, err := os.Stat(current)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if os.SameFile(root, info) {
-			return errors.New("choose a destination outside the vault profile")
+			return "", errors.New("choose a destination outside the vault profile")
 		}
 		if current == filepath.Dir(current) {
 			break
 		}
+	}
+	return dir, nil
+}
+
+func saveOutsideProfiles(dataRoot, path string, write func(io.Writer) error) error {
+	dir, err := exportDirectory(dataRoot, path)
+	if err != nil {
+		return err
 	}
 	return vault.Atomic(filepath.Join(dir, filepath.Base(path)), write)
 }
@@ -135,45 +143,25 @@ func (d *Desktop) Post(contact string) error {
 	})
 }
 
-func (d *Desktop) ExportSelection(contact string, ids []string, copyText bool) (string, error) {
+func (d *Desktop) ExportSelection(contact string, ids []string) (string, error) {
 	var path string
 	err := d.with(func(c *chat.Chat) error {
 		if d.active != contact {
 			return errors.New("select the intended conversation first")
 		}
-		if !copyText {
-			if len(ids) == 0 || len(ids) > chat.MaxBatchMessages || !vault.ValidID(ids[0]) {
-				return errors.New("invalid message selection")
-			}
-			name := "message-" + ids[0] + ".pqmsg"
-			if len(ids) > 1 {
-				name = "messages-" + vault.RandomID() + ".pqbatch"
-			}
-			var err error
-			path, err = d.savePath("Export encrypted messages", name)
-			if err != nil {
-				return err
-			}
+		if len(ids) == 0 || len(ids) > chat.MaxBatchMessages || !vault.ValidID(ids[0]) {
+			return errors.New("invalid message selection")
+		}
+		name := "message-" + ids[0] + ".pqmsg"
+		if len(ids) > 1 {
+			name = "messages-" + vault.RandomID() + ".pqbatch"
+		}
+		var err error
+		path, err = d.savePath("Export encrypted messages", name)
+		if err != nil {
+			return err
 		}
 		return c.ExportMessages(contact, ids, func(blobs []string) error {
-			if copyText {
-				if len(blobs) != 1 {
-					return errors.New("select one message to copy as text")
-				}
-				blob := blobs[0]
-				info, err := os.Stat(filepath.Join(c.Vault.Dir, "files", blob))
-				if err != nil {
-					return err
-				}
-				if info.Size() > maxArmor {
-					return errors.New("use file export for messages over 16 MiB")
-				}
-				var buf bytes.Buffer
-				if err = c.Vault.ReadBlob(blob, &buf); err != nil {
-					return err
-				}
-				return rt.ClipboardSetText(d.ctx, string(pem.EncodeToMemory(&pem.Block{Type: "PQ MESSAGE", Bytes: buf.Bytes()})))
-			}
 			return saveOutsideProfiles(d.dataRoot, path, func(w io.Writer) error { return writeMessages(c, blobs, w) })
 		})
 	})
@@ -331,7 +319,7 @@ func (d *Desktop) armor(c *chat.Chat, text []byte) (string, error) {
 	}
 	b, rest := pem.Decode(bytes.TrimSpace(text))
 	if b == nil || len(bytes.TrimSpace(rest)) != 0 || (b.Type != "PQ IDENTITY" && b.Type != "PQ MESSAGE") {
-		return "", errors.New("paste an armored PQ identity or message")
+		return "", errors.New("paste the complete encrypted message or public identity, including the BEGIN and END lines")
 	}
 	return d.exchange(c, b.Bytes)
 }

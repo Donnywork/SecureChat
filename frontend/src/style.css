@@ -309,6 +309,12 @@ header h2 {
   border-radius: 5px;
   font-size: 12px;
 }
+.export-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0 0 8px;
+}
 .export-list {
   border-block: 1px solid var(--line);
 }
@@ -650,6 +656,18 @@ article {
   font-size: 14px;
   font-weight: 650;
 }
+.backup-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.backup-review {
+  display: grid;
+  gap: 10px;
+  margin: 8px 0;
+}
+.backup-review button {
+  justify-self: start;
+}
 .operation-status {
   display: grid;
   justify-items: start;
@@ -662,8 +680,33 @@ article {
 .jump-latest {
   align-self: center;
 }
+.import-text-label {
+  font-weight: 650;
+}
+#import-text-help {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 2px 0 8px;
+}
+.import-textbox {
+  display: block;
+  width: 100%;
+  max-height: 40vh;
+  resize: vertical;
+  padding: 10px 12px;
+  margin: 0 0 12px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: 13px/1.5 ui-monospace, monospace;
+}
+.import-textbox:focus {
+  border-color: var(--accent);
+}
 .import-results {
   border-top: 1px solid var(--line);
+  margin-top: 14px;
   padding-top: 12px;
 }
 .import-results pre {
