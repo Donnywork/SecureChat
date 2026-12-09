@@ -85,9 +85,6 @@ jobs:
           set -eu
           test "$(go env GOOS)/$(go env GOARCH)" = "$EXPECTED_OS/$EXPECTED_ARCH"
           make test cms-test package verify-package
-          go version -m build/secure-chat > build/binary-metadata.txt
-          grep -Eq "[[:space:]]GOOS=$EXPECTED_OS$" build/binary-metadata.txt
-          grep -Eq "[[:space:]]GOARCH=$EXPECTED_ARCH$" build/binary-metadata.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: secure-chat-${{ matrix.os }}-${{ matrix.arch }}

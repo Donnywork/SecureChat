@@ -3,6 +3,11 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p build/packages
 version=$(cat version.txt)
+platform=$(go env GOOS)
+arch=$(go env GOARCH)
+metadata=$(go version -m build/secure-chat)
+printf '%s\n' "$metadata" | grep -Eq "[[:space:]]GOOS=$platform$"
+printf '%s\n' "$metadata" | grep -Eq "[[:space:]]GOARCH=$arch$"
 python3 - <<'PY'
 import json
 from pathlib import Path
@@ -25,8 +30,8 @@ PY
 stage=$(mktemp -d build/package.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 python3 scripts/notices.py "$stage/notices"
-case "$(uname -s)" in
- Darwin)
+case "$platform" in
+ darwin)
     app="$stage/image/Secure Chat.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp packaging/Info.plist "$app/Contents/"
@@ -34,12 +39,17 @@ case "$(uname -s)" in
     mv "$stage/notices" "$app/Contents/Resources/"
     codesign --force --sign "${MAC_SIGN_ID:--}" --options runtime "$app"
     codesign --verify --deep --strict "$app"
-    artifact="SecureChat-macos-$(uname -m).dmg"
+    case "$arch" in
+        amd64) arch=x86_64 ;;
+        arm64) ;;
+        *) echo 'Unsupported macOS architecture' >&2; exit 1 ;;
+    esac
+    artifact="SecureChat-macos-$arch.dmg"
     hdiutil create -ov -format UDZO -volname 'Secure Chat' -srcfolder "$stage/image" "build/packages/$artifact"
     hdiutil verify "build/packages/$artifact"
     ;;
- Linux)
-    dest=$stage/debian; arch=$(dpkg --print-architecture)
+ linux)
+    dest=$stage/debian
     mkdir -p "$dest/DEBIAN" "$dest/usr/bin" "$dest/usr/share/applications" "$dest/usr/share/doc/secure-chat"
     cp build/secure-chat "$dest/usr/bin/"
     cp packaging/secure-chat.desktop "$dest/usr/share/applications/"
@@ -55,8 +65,8 @@ EOF
     artifact="secure-chat_${version}_$arch.deb"
     dpkg-deb --root-owner-group --build "$dest" "build/packages/$artifact"
     ;;
- MINGW*|MSYS*|CLANGARM64*|UCRT64*)
-    case "$(go env GOARCH)" in
+ windows)
+    case "$arch" in
         amd64) arch=x64 ;;
         arm64) arch=arm64 ;;
         *) echo 'Unsupported Windows architecture' >&2; exit 1 ;;
