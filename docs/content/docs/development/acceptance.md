@@ -1,10 +1,14 @@
-# Local acceptance guide
+---
+title: "Desktop acceptance checklist"
+description: "Verify isolation, trust, message exchange, attachment integrity, and recovery on an installed build."
+weight: 20
+---
 
 Use this run to decide whether a desktop build can exchange files offline, reopen both vaults, and recover Bob's identity from a backup. Record the OS and architecture, binary or installer revision, installer SHA-256, and a pass/fail result for each numbered check. Mark a check **not run** if the required platform or hardware is unavailable.
 
 ## Prepare the test
 
-Launch Alice and Bob with fresh profile names, set separate passwords, and export both public identities to an exchange folder. Perform the first import during check 2 so you can observe the initial trust state. Keep the original exported envelopes. For the restore checks you will also need unused profile names `bob-full` and `bob-selective`. [Window launch commands and identity export steps](getting-started.md)
+Launch Alice and Bob with fresh profile names, set separate passwords, and export both public identities to an exchange folder. Perform the first import during check 2 so you can observe the initial trust state. Keep the original exported envelopes. For the restore checks you will also need unused profile names `bob-full` and `bob-selective`. [Window launch commands and identity export steps](../getting-started.md)
 
 Create three small files of your choice, such as an empty file, a text document, and a PNG. Record their SHA-256 hashes with `shasum -a 256` on macOS, `sha256sum` on Linux, or `Get-FileHash` in PowerShell. Once installation and runtime setup finish, the following checks can all run offline.
 
@@ -34,7 +38,7 @@ For each restore, repeat the launch command you used for Bob, changing only the 
 
 ## Developer checks and evidence
 
-Run these on a configured build host from the repository root. `make smoke` needs a graphical session and creates a temporary vault. The large binary check needs enough free RAM and disk for several 1 GiB buffers and files. [Build prerequisites, measured memory, and platform evidence](../README.md#build-and-run)
+Run these on a configured build host from the repository root. `make smoke` needs a graphical session and creates a temporary vault. The large binary check needs enough free RAM and disk for several 1 GiB buffers and files. [Build prerequisites, measured memory, and platform evidence](build.md)
 
 | Command | What to look for |
 | --- | --- |

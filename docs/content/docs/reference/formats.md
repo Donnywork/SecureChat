@@ -1,6 +1,10 @@
-# Exchange profile v1
+---
+title: "Exchange file formats"
+description: "The byte-level contract for public identities, encrypted messages, and batches."
+weight: 20
+---
 
-This profile describes the application payloads before implementation. Use DER ContentInfo for both exchange objects. Reject trailing bytes, indefinite lengths, detached content, multiple recipients or signers, optional unsigned attributes, and unsupported versions. File suffixes are hints. Text armor is PEM (`PQ IDENTITY` or `PQ MESSAGE`) over exactly the corresponding DER object.
+Use DER ContentInfo for both exchange objects. Reject trailing bytes, indefinite lengths, detached content, multiple recipients or signers, optional unsigned attributes, and unsupported versions. File suffixes are hints. Text armor is PEM (`PQ IDENTITY` or `PQ MESSAGE`) over exactly the corresponding DER object.
 
 ## Identity
 

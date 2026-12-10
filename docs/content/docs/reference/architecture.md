@@ -1,4 +1,8 @@
-# Architecture and threat model
+---
+title: "Architecture and threat model"
+description: "How the app protects a locked vault and validates incoming files."
+weight: 10
+---
 
 Alice and Bob transfer encrypted files over an untrusted channel. A contact may send arbitrary inputs. An attacker may copy a locked profile or backup, replay a valid message, change its outer envelope, or substitute an identity at first contact. Trust starts with an independent comparison of both public key fingerprints. A self-signature only establishes possession of the signing key.
 
@@ -17,4 +21,4 @@ Malware on an unlocked endpoint can read plaintext. OS swap, crash dumps, clipbo
 
 ## Target hosts
 
-The Wails 3.1.0 build passed native window smoke tests on macOS ARM64 and under GTK3 on Debian ARM64. The earlier Ubuntu offline and profile-residue checks used Wails 2. Native Windows runtime validation and distribution signing remain outstanding. [Build and validation](../README.md#build-and-run)
+The Wails 3.1.0 build passed native window smoke tests on macOS ARM64 and under GTK3 on Debian ARM64. The earlier Ubuntu offline and profile-residue checks used Wails 2. Native Windows runtime validation and distribution signing remain outstanding. [Build and validation](../development/build.md)
