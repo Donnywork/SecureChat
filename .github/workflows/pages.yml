@@ -1,0 +1,56 @@
+name: Documentation
+
+on:
+  pull_request:
+    paths: &handbook_inputs ['docs/**', 'GNUmakefile', '.github/workflows/pages.yml']
+  push:
+    branches: [main]
+    paths: *handbook_inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build handbook
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: docs/go.mod
+          cache-dependency-path: docs/go.sum
+      - name: Install Hugo
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 --output hugo.tar.gz https://github.com/gohugoio/hugo/releases/download/v0.171.0/hugo_0.171.0_linux-amd64.tar.gz
+          echo '1529ee0f88812ade2f8b3dbea82f5947e39af2e95e1d68b2c184deb066180150  hugo.tar.gz' | sha256sum --check
+          tar -xzf hugo.tar.gz hugo
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Build and check links
+        run: make -C docs build
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: docs/public
+
+  deploy:
+    name: Publish to GitHub Pages
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

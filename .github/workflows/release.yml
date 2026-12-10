@@ -3,6 +3,21 @@ name: Release
 on:
   push:
     branches: [main]
+    paths:
+      - '*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - 'frontend/**'
+      - 'internal/**'
+      - 'packaging/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'version.txt'
+      - '.gitattributes'
+      - '.github/actions/**'
+      - 'release-please-config.json'
+      - '.release-please-manifest.json'
   workflow_dispatch:
     inputs:
       draft_tag:

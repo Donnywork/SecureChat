@@ -1,0 +1,20 @@
+sections: [hero, cards]
+hero:
+  title: Secure Chat
+  desc: 通过文件离线收发消息和附件。每个人在自己的设备上保存加密保险库，可以通过 U 盘或已有的传输渠道交换文件。
+  actions:
+    - {label: 安装 Secure Chat, url: docs/install/, style: primary}
+    - {label: 收发第一条消息, url: docs/getting-started/, style: ghost}
+cards:
+  title: 查找指南
+  columns: 3
+  items:
+    - name: 备份与恢复
+      desc: 选择保存位置，恢复历史记录，或在忘记密码时重新开始。
+      url: docs/backup/
+    - name: 架构与设计
+      desc: 看架构图，跟踪一张照片从发送到解密的过程，了解背后的设计选择。
+      url: docs/reference/
+    - name: 构建与测试
+      desc: 从源码构建并用 Alice 和 Bob 验收安装包。
+      url: docs/development/

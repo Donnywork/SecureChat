@@ -1,0 +1,20 @@
+sections: [hero, cards]
+hero:
+  title: Secure Chat
+  desc: Send signed, encrypted messages and attachments as files. Each person keeps a vault on their device and exchanges files by USB drive or a channel they already use.
+  actions:
+    - {label: Install Secure Chat, url: docs/install/, style: primary}
+    - {label: Send your first message, url: docs/getting-started/, style: ghost}
+cards:
+  title: Find a guide
+  columns: 3
+  items:
+    - name: Back up or recover a vault
+      desc: Choose a backup location, restore history, or start fresh after a lost password.
+      url: docs/backup/
+    - name: Architecture and design
+      desc: See how the app fits together and how it protects a message from sender to recipient.
+      url: docs/reference/
+    - name: Build and test
+      desc: Build from source and test an installer with Alice and Bob.
+      url: docs/development/

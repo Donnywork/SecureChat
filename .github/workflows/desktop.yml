@@ -3,7 +3,21 @@ name: Desktop CI
 on:
   push:
     branches: [main]
+    paths: &desktop_inputs
+      - '*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - 'frontend/**'
+      - 'internal/**'
+      - 'packaging/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'version.txt'
+      - '.gitattributes'
+      - '.github/actions/**'
   pull_request:
+    paths: *desktop_inputs
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -35,7 +49,7 @@ jobs:
         with:
           display: 'true'
       - name: Check formatting, lint, test and exercise the GTK desktop
-        run: dbus-run-session -- xvfb-run -a make fmt-check lint check smoke
+        run: dbus-run-session -- xvfb-run -a make -f Makefile fmt-check lint check smoke
 
   package:
     name: Package ${{ matrix.os }} / ${{ matrix.arch }}
@@ -88,7 +102,7 @@ jobs:
         run: |
           set -eu
           test "$(go env GOOS)/$(go env GOARCH)" = "$EXPECTED_OS/$EXPECTED_ARCH"
-          make test cms-test package verify-package
+          make -f Makefile test cms-test package verify-package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: secure-chat-${{ matrix.os }}-${{ matrix.arch }}
