@@ -1,5 +1,5 @@
 ---
-title: "Security and file formats"
-description: "Understand identity verification, vault protection, and the files you exchange."
+title: "Architecture and design"
+description: "Explore the desktop components, follow an encrypted message, and look up design decisions and file formats."
 weight: 50
 ---

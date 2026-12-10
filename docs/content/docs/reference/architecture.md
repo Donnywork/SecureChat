@@ -1,24 +1,39 @@
 ---
-title: "Architecture and threat model"
-description: "How the app protects a locked vault and validates incoming files."
+title: "System architecture"
+description: "Follow a message from the desktop window to the code and files that handle it."
 weight: 10
 ---
 
-Alice and Bob transfer encrypted files over an untrusted channel. A contact may send arbitrary inputs. An attacker may copy a locked profile or backup, replay a valid message, change its outer envelope, or substitute an identity at first contact. Trust starts with an independent comparison of both public key fingerprints. A self-signature only establishes possession of the signing key.
+Each participant unlocks a separate profile. They exchange identity or message files through a channel they choose. A public identity or a single encrypted message can also be imported as text. Alice and Bob can use the same installation with two profiles to try the whole exchange on one computer.
 
-## Boundaries
+## Inside one profile
 
-* The embedded React UI handles presentation, transient text, and bounded previews. Go owns file dialogs, the vault lifecycle, trust decisions, the database, and background work. The native wrapper calls the bundled libcrypto. The CLI uses throwaway inputs for development tests only.
-* Import takes one immutable input through size and structure checks, authenticated decryption, signature and identity checks, recipient binding, and local trust policy. Only fingerprint and identity information can reach the approval screen before acceptance. Approval revalidates the original envelope under the session lock. A database transaction detects conflicts and commits the message. Never publish provisional output from a CMS decrypt or verify BIO.
-* A random vault master key survives password changes. Authenticate the bootstrap format and bounded Argon2id parameters as associated data on the AES-GCM wrap. HKDF separates database, PKCS#8, and attachment keys. Key SQLCipher before any schema reads, require its cipher version, and force memory-only temporary storage. Store blobs under opaque IDs. Durably publish immutable encrypted files before committing their references. An interruption can leave a reclaimable unreferenced file.
-* Vault creation and restore build a private sibling directory, sync its contents, and publish only a complete vault. Change passwords by durable atomic replacement of the bootstrap. Locking cancels pending work, invalidates handles, closes SQLCipher, and clears accessible plaintext. An old bootstrap copy remains susceptible to its old password. A backup retains its own password.
-* A selective backup takes a consistent snapshot with the necessary identity, private keys, and historical contact keys. Encrypt the stream under a fresh random key wrapped with a separately salted password key. Authenticate through EOF before preview or publication. Omitting attachments must also omit any signed packages and cached envelopes containing them. Expose omissions explicitly when restoring or re-exporting.
-* Treat every attachment name as display text. Persist no message data in browser storage. Bundle assets, disable remote Markdown content and navigation, and avoid serving plaintext through cacheable URLs. Verify plaintext residue after exit and simulated interruption on each target.
+```mermaid
+flowchart TD
+    accTitle: Components of one Secure Chat profile
+    accDescr: The React window calls the Go desktop service through Wails. Chat uses OpenSSL to seal messages and the vault to store records and files.
+    UI["React window"] -->|Wails calls| Desktop["Go desktop service"]
+    Desktop --> Chat["Chat session"]
+    Chat --> Crypto["OpenSSL via cgo"]
+    Chat --> Vault["Local vault"]
+    Vault --> DB[("SQLCipher history")]
+    Vault --> Files["Encrypted files"]
+    Desktop <-->|Import and export| Exchange["Exchange files"]
+```
 
-## Limits
+| Component | What it owns | Where to look |
+| --- | --- | --- |
+| Desktop window | Shows conversations and drafts. Calls Go for operations such as posting and exporting. The release executable embeds the built frontend. | [UI bindings](https://github.com/Donnywork/SecureChat/blob/main/frontend/src/api.ts) · [App startup](https://github.com/Donnywork/SecureChat/blob/main/main.go) |
+| Desktop service | Owns the active session, file choosers, drop events, and identity approval prompts. Each profile has a process lock. | [Session lifecycle](https://github.com/Donnywork/SecureChat/blob/main/desktop.go) · [File handling](https://github.com/Donnywork/SecureChat/blob/main/files.go) · [Profile lock](https://github.com/Donnywork/SecureChat/tree/main/internal/profilelock) |
+| Chat session | Applies contact trust rules, prepares outgoing messages, checks incoming messages and decides whether to insert, reject, or restore omitted attachments. | [Message handling](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/messages.go) · [Contact trust](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/identity.go) |
+| Cryptography | Checks the permitted message format, signs and encrypts outgoing data, and decrypts and verifies incoming data. | [Go crypto API](https://github.com/Donnywork/SecureChat/blob/main/internal/crypto/crypto.go) · [OpenSSL bridge](https://github.com/Donnywork/SecureChat/blob/main/internal/crypto/bridge.c) |
+| Vault and storage | Opens the encrypted database and reads and writes encrypted files. Message records refer to files by opaque IDs. | [Vault](https://github.com/Donnywork/SecureChat/blob/main/internal/vault/vault.go) · [SQLCipher connection](https://github.com/Donnywork/SecureChat/blob/main/internal/storage/db.go) |
 
-Malware on an unlocked endpoint can read plaintext. OS swap, crash dumps, clipboard managers, external viewers, backups made by the OS, and user-selected plaintext exports can retain data. File sizes, traffic timing, recipient identifiers, and filesystem activity can be observable. Compromise of long-lived keys can expose earlier messages. A signed creation time reflects the sender's clock. There is no password recovery.
+## From the composer to the other person’s timeline
 
-## Target hosts
+1. **Add to chat.** The chat session packages the text and attachment bytes, signs them and encrypts the package for the contact. It saves the encrypted envelope in the sender’s vault and commits the message and draft removal together.
+2. **Export.** The desktop service asks where to save the file. It writes the stored envelope as a `.pqmsg`, or groups selected envelopes into a `.pqbatch`. The app records the export after the file has been written. The sender chooses how to deliver it.
+3. **Import.** The recipient’s app decrypts the envelope, verifies the signature, checks the intended recipient and consults its saved contact fingerprints. A first-time sender goes to identity review. After acceptance, the app checks the held envelope again before storing the message.
+4. **Reimport.** The sender ID and message ID identify an existing record. A matching digest keeps a single timeline entry and can restore omitted attachments. Conflicting content under that same ID fails the import.
 
-The Wails 3.1.0 build passed native window smoke tests on macOS ARM64 and under GTK3 on Debian ARM64. The earlier Ubuntu offline and profile-residue checks used Wails 2. Native Windows runtime validation and distribution signing remain outstanding. [Build and validation](../development/build.md)
+See [how encryption protects a message](encryption.md) for the two-person walkthrough, or [exchange file formats](formats.md) for the exact bytes. The [routing tests](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/routing_test.go) exercise import with the wrong conversation open.

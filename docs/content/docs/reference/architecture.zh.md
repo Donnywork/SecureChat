@@ -1,26 +1,39 @@
 ---
-title: "架构与威胁模型"
-description: "保险库锁定时保护哪些数据，收到的消息如何经过验证。"
+title: "系统架构"
+description: "从桌面窗口追踪一条消息，找到负责收发、验证和存储的代码。"
 weight: 10
 ---
 
-## 设备与信任
+双方各自解锁自己的配置，通过选定的渠道交换身份文件或消息文件。公开身份和单条加密消息也支持以文本形式导入。Alice 和 Bob 可以在同一台电脑上使用同一份应用和两个独立配置，体验完整的收发流程。
 
-每个人在本地持有身份和保险库，双方通过可被观察、篡改和重放的渠道传递文件。首次导入的身份由它自己的签名密钥签名。要确认持有人，双方还需通过独立渠道核对签名和加密指纹。
+## 一个配置里有哪些组件
 
-React 界面负责展示和临时输入。Go 负责文件选择、保险库、联系人信任记录和数据库。原生桥接代码调用随包提供的 OpenSSL。应用在本地加载界面资源，消息不写入浏览器存储。
+```mermaid
+flowchart TD
+    accTitle: Secure Chat 单个配置的组件
+    accDescr: React 窗口通过 Wails 调用 Go 桌面服务。聊天会话调用 OpenSSL 保护消息，并通过保险库保存记录和文件。
+    UI["React 窗口"] -->|Wails 调用| Desktop["Go 桌面服务"]
+    Desktop --> Chat["聊天会话"]
+    Chat --> Crypto["通过 cgo 调用 OpenSSL"]
+    Chat --> Vault["本地保险库"]
+    Vault --> DB[("SQLCipher 历史库")]
+    Vault --> Files["加密文件"]
+    Desktop <-->|导入与导出| Exchange["交换文件"]
+```
 
-## 收到文件后
+| 组件 | 职责 | 对应代码 |
+| --- | --- | --- |
+| 桌面窗口 | 展示对话和草稿，通过 Go 接口执行添加消息、导出等操作。发布版把前端资源嵌入可执行文件。 | [前端绑定](https://github.com/Donnywork/SecureChat/blob/main/frontend/src/api.ts) · [应用启动](https://github.com/Donnywork/SecureChat/blob/main/main.go) |
+| 桌面服务 | 管理已解锁的会话、文件选择器、拖放和身份审批。每个配置有独立的进程锁。 | [会话生命周期](https://github.com/Donnywork/SecureChat/blob/main/desktop.go) · [文件操作](https://github.com/Donnywork/SecureChat/blob/main/files.go) · [配置锁](https://github.com/Donnywork/SecureChat/tree/main/internal/profilelock) |
+| 聊天会话 | 应用联系人信任规则，准备发出的消息，检查收到的内容，决定新增、拒绝或补回缺失附件。 | [消息处理](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/messages.go) · [联系人信任](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/identity.go) |
+| 密码模块 | 检查消息格式，为发出的内容签名并加密，为收到的内容解密并验签。 | [Go 密码接口](https://github.com/Donnywork/SecureChat/blob/main/internal/crypto/crypto.go) · [OpenSSL 桥接代码](https://github.com/Donnywork/SecureChat/blob/main/internal/crypto/bridge.c) |
+| 保险库与存储 | 打开加密数据库，读写加密文件；消息记录通过随机 ID 引用对应文件。 | [保险库](https://github.com/Donnywork/SecureChat/blob/main/internal/vault/vault.go) · [SQLCipher 连接](https://github.com/Donnywork/SecureChat/blob/main/internal/storage/db.go) |
 
-应用先检查大小和结构，解密并验证签名，然后检查身份、收件人绑定和本地信任记录。需要用户批准时，仅展示身份和指纹。批准后系统重新验证原文件，并在数据库事务中检出重复或冲突，然后保存消息。
+## 一条消息如何出现在对方的时间线里
 
-## 保险库与备份
+1. **添加到对话。** 聊天会话打包正文和附件，签名后用联系人的公钥加密。应用把加密消息保存在发送方的保险库中，并在同一事务内写入消息记录、清除草稿。
+2. **导出。** 桌面服务询问保存位置。选一条就将已加密的消息写为 `.pqmsg`，选多条则将它们放在一个 `.pqbatch` 中。文件写好后应用才记录导出状态。用户自行选择传递渠道。
+3. **导入。** 接收方解密、验签、检查指定收件人，并核对本地保存的联系人指纹。首次遇到的发送者需要审核身份。用户接受后，应用重新检查暂存的消息，再写入历史库。
+4. **再次导入。** 发送者 ID 与消息 ID 共同定位原记录。内容摘要相同就保留一条记录，必要时补回缺失附件。同一 ID 下出现不同内容则拒绝导入。
 
-- 随机生成的主密钥由密码派生的密钥封装。修改密码会原子替换 `bootstrap`。HKDF 为 SQLCipher 数据库、身份私钥和附件派生独立密钥。
-- 附件使用不透明的文件名。先持久化加密文件，再提交数据库引用。锁定保险库会取消待处理工作并关闭数据库。
-- 创建和恢复都在私有临时目录内完成，只有完整的保险库才会出现在最终路径。备份使用独立盐和随机密钥加密，预览或恢复之前要验证整个数据流。
-- 选择性备份会保留身份和必要的历史联系人密钥。排除附件时，同时排除含有其内容的签名包或缓存消息。
-
-## 保护边界
-
-设备解锁后，恶意软件可能读取明文。交换文件的大小、时间和收件人标识可能被观察到。长期密钥泄露可能暴露以往消息。剪贴板管理器、交换分区、崩溃转储、外部查看器和明文导出也可能留下副本。消息的签名时间取自发送方设备。关于密码丢失和备份密码的处理，请见[备份与恢复](../backup.md)。
+可以继续看[一条消息是怎样加密的](encryption.md)或[交换文件格式](formats.md)。[路由测试](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/routing_test.go)涵盖打开其他对话时导入消息的情形。

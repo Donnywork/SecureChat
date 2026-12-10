@@ -12,8 +12,8 @@ cards:
     - name: Back up or recover a vault
       desc: Choose a backup location, restore history, or start fresh after a lost password.
       url: docs/backup/
-    - name: Security and file formats
-      desc: Look up fingerprints, attachment limits, and message formats.
+    - name: Architecture and design
+      desc: See how the app fits together and how it protects a message from sender to recipient.
       url: docs/reference/
     - name: Build and test
       desc: Build from source and test an installer with Alice and Bob.

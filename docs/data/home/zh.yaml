@@ -12,8 +12,8 @@ cards:
     - name: 备份与恢复
       desc: 选择保存位置，恢复历史记录，或在忘记密码时重新开始。
       url: docs/backup/
-    - name: 安全与文件格式
-      desc: 查阅密钥指纹、附件限制和消息包的格式。
+    - name: 架构与设计
+      desc: 看架构图，跟踪一张照片从发送到解密的过程，了解背后的设计选择。
       url: docs/reference/
     - name: 构建与测试
       desc: 从源码构建并用 Alice 和 Bob 验收安装包。
