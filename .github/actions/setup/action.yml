@@ -11,3 +11,33 @@ runs:
         node-version: 26.15.0
     - shell: bash
       run: npm install --global "$(node -p 'require("./frontend/package.json").packageManager')"
+    - name: Identify the native build environment
+      id: host
+      shell: ${{ runner.os == 'Windows' && 'msys2 {0}' || 'bash' }}
+      run: |
+        set -eo pipefail
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          # MSYS2 installs the compiler, headers, and C runtime independently of the VM image.
+          toolchain=$(pacman -Q | awk '/^mingw-w64-/ || /^(make|perl|tcl|msys2-runtime) /' | LC_ALL=C sort | sha256sum)
+          echo "image=$MSYSTEM-${toolchain%% *}" >> "$GITHUB_OUTPUT"
+        else
+          echo "image=${ImageOS:-$RUNNER_OS}-${ImageVersion:-local}" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Cache verified native build outputs and license notices
+      id: native
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: native-v1-${{ steps.host.outputs.image }}-${{ runner.arch }}-${{ hashFiles('scripts/build-openssl.sh', 'scripts/build-sqlcipher.sh', 'Makefile') }}
+        path: |
+          build/native
+          build/openssl-*/LICENSE.txt
+          build/sqlcipher-*/LICENSE*
+          build/sqlcipher-*/SQLITE_LICENSE*
+    - name: Mark restored make targets current for this checkout
+      if: steps.native.outputs.cache-hit == 'true'
+      shell: bash
+      run: |
+        for cli in build/native/bin/openssl build/native/bin/openssl.exe; do
+          if [[ -f "$cli" ]]; then touch "$cli"; fi
+        done
+        test -s build/native/lib/libsqlcipher.a && touch build/native/lib/libsqlcipher.a

@@ -32,15 +32,15 @@ A profile name starts with a lowercase letter and can contain lowercase letters,
 
 ## Install from a package
 
-The installers and matching `.sha256` files are in `build/packages/` on the build machine. In a fresh checkout, build for your host with `make package` and the prerequisites in the [build instructions](../README.md#build-and-run).
+Download the installer for your OS and processor together with its matching `.sha256` file from the same GitHub release or Desktop CI artifact. A local `make package` writes both files to `build/packages/`. Run the verification command from the directory containing the pair. Substitute the downloaded filename in the command. [Build prerequisites](../README.md#build-and-run)
 
-| Platform | Verify the installer from its directory | Install and launch |
+| Platform | Choose the installer | Verify and install |
 | --- | --- | --- |
-| macOS on Apple Silicon | `shasum -a 256 -c SecureChat-macos-arm64.dmg.sha256` | Open the DMG, copy **Secure Chat** to Applications, then use the two `open -n` commands above to launch the test profiles. This local build has an ad-hoc signature. |
-| Ubuntu ARM64 | `sha256sum -c secure-chat_0.1.0_arm64.deb.sha256` | Run `sudo apt install ./secure-chat_0.1.0_arm64.deb`, then open **Secure Chat** or run `secure-chat`. Stage GTK3 and WebKitGTK 4.1 runtime dependencies before going offline. |
-| Windows x64 | In PowerShell, `(Get-FileHash .\SecureChat-windows-x64.exe -Algorithm SHA256).Hash` | Compare the printed hash with the [package table](../README.md#verification), then run the installer and open **Secure Chat** from Start. Install the Evergreen WebView2 runtime first if needed. For offline setup, stage its standalone installer. |
+| macOS | Use the `arm64.dmg` for Apple silicon or the `x86_64.dmg` for Intel. | Run `shasum -a 256 -c SecureChat-macos-arm64.dmg.sha256` with your checksum filename. Open the DMG and copy **Secure Chat** to Applications. CI builds use an ad-hoc signature. |
+| Ubuntu | Use the `.deb` ending in the architecture printed by `dpkg --print-architecture`. | Run `sha256sum -c secure-chat_0.1.0_arm64.deb.sha256` with your checksum filename, then `sudo apt install ./secure-chat_0.1.0_arm64.deb` with your package filename. Stage the GTK3 and WebKitGTK 4.1 runtime dependencies before going offline. |
+| Windows | Use the `x64.exe` for Intel/AMD or the `arm64.exe` for Windows on Arm. | Run `Get-FileHash .\SecureChat-windows-x64.exe -Algorithm SHA256` in PowerShell with your installer filename. Compare the hash with the first field of its `.sha256` file, then run the installer. For offline setup, stage the Evergreen WebView2 runtime if needed. |
 
-The refreshed macOS DMG includes `--profile`. The current `.deb` and Windows installer are from `442f1d2` and use a single vault per user. For the two-window test on those platforms, build the current source first. On Linux, use the two `make launch` commands above. On Windows, after installing a newly built package, run the following from PowerShell (adjust the path if you changed the installation directory). [Inspect package revisions and verify hashes](../README.md#verification)
+On Linux, run `secure-chat --profile alice` and `secure-chat --profile bob` in separate terminals after installing the package. On Windows, run the following from PowerShell. Adjust the path if you changed the installation directory.
 
 ```powershell
 $app = "$env:LOCALAPPDATA\Programs\Secure Chat\secure-chat.exe"
@@ -55,7 +55,7 @@ Linux stores the `SecureChat` directory under `$XDG_CONFIG_HOME`, or `~/.config`
 Click your name at the bottom of the sidebar for **My identity**, **Contacts**, **Settings**, **Backup**, and **Lock vault**. Use the magnifying glass beside **Secure Chat** to search conversations. The round panel button hides the sidebar, then appears beside the conversation title so you can reopen it. **New chat** also opens your contacts.
 
 1. Create an exchange folder in Documents, outside the vault directories. Inside it, create `from-alice` and `from-bob` so files with the same suggested name stay separate.
-2. In Alice's **My identity** panel click **Browse…**, select `from-alice`, then click **Save identity file**. The panel shows the full saved path. You can also pick **Downloads** or **Secure Chat Exports** from **Save location**. Repeat in Bob's window with `from-bob`. On the older Linux and Windows installers, **Export identity** opens the save dialog directly.
+2. In Alice's **My identity** panel click **Browse…**, select `from-alice`, then click **Save identity file**. The panel shows the full saved path. You can also pick **Downloads** or **Secure Chat Exports** from **Save location**. Repeat in Bob's window with `from-bob`.
 3. Drop Alice's identity into Bob's window. In **Review incoming identity**, check the name and fingerprints and choose **Accept identity**. Repeat in the other direction. Each contact starts as **Unverified**. You can also use **Import → Files → Choose files**, or **Copy as text** followed by **Import → Paste text → Import text**.
 4. In Bob's **Contacts**, click Alice's trust badge. In Alice's **My identity**, expand **Compare public key fingerprints**. Compare both SHA-256 fingerprints. The signing fingerprint identifies the public key Bob uses to verify Alice's messages. The encryption fingerprint identifies the public key Bob uses to send messages to Alice. Click **Mark verified** only if both match. In Alice's window, verify Bob the same way. In a real exchange, compare the values over an independent channel such as a call with the person.
 

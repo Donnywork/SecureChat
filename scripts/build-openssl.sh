@@ -36,7 +36,7 @@ esac
 # OpenSSL compiles its prefix into libcrypto. Keep local staging paths separate.
 prefix=/opt/secure-chat
 ./Configure "$target" --prefix="$prefix" --libdir=lib no-shared no-module no-dso no-legacy no-autoload-config
-make -j"${JOBS:-8}"
-make install_sw DESTDIR="$stage/install"
+# install_sw builds the libraries and CLI. The upstream test target builds its own test programs.
+make -j"${JOBS:-8}" install_sw DESTDIR="$stage/install"
 mkdir -p "$root/native"
 cp -R "$stage/install$prefix/." "$root/native/"

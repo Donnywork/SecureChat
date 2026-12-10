@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   quality:
     name: Format, lint and test
@@ -27,14 +31,14 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Lint GitHub Actions workflows
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev tcl-dev xvfb xauth dbus-x11
-      - run: make fmt-check lint check
-      - name: Exercise the GTK desktop in a virtual display
-        run: dbus-run-session -- xvfb-run -a make smoke
+      - uses: ./.github/actions/install-linux
+        with:
+          display: 'true'
+      - name: Check formatting, lint, test and exercise the GTK desktop
+        run: dbus-run-session -- xvfb-run -a make fmt-check lint check smoke
 
   package:
     name: Package ${{ matrix.os }} / ${{ matrix.arch }}
-    needs: quality
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +46,7 @@ jobs:
           - {os: linux, arch: amd64, runner: ubuntu-24.04}
           - {os: linux, arch: arm64, runner: ubuntu-24.04-arm}
           - {os: darwin, arch: amd64, runner: macos-15-intel}
-          - {os: darwin, arch: arm64, runner: macos-15}
+          - {os: darwin, arch: arm64, runner: macos-26}
           - {os: windows, arch: amd64, runner: windows-2025, msystem: UCRT64, cc: gcc, packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-nsis}
           - {os: windows, arch: arm64, runner: windows-11-arm, msystem: CLANGARM64, cc: clang, packages: mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-python}
     runs-on: ${{ matrix.runner }}
@@ -58,15 +62,15 @@ jobs:
         with:
           ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
-      - uses: ./.github/actions/setup
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev tcl-dev
+        uses: ./.github/actions/install-linux
       - if: runner.os == 'Windows'
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
         with:
           msystem: ${{ matrix.msystem }}
           path-type: inherit
-          install: make perl perl-Digest-SHA tar curl diffutils tcl ${{ matrix.packages }}
+          install: make perl tar curl diffutils tcl ${{ matrix.packages }}
+      - uses: ./.github/actions/setup
       - name: Install the Windows installer compiler on ARM64
         if: matrix.os == 'windows' && matrix.arch == 'arm64'
         shell: pwsh
