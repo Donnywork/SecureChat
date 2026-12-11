@@ -26,6 +26,7 @@ export interface Message {
   files: Attachment[] | null;
 }
 export interface View {
+  startRestore?: boolean;
   phase: "new" | "locked" | "open";
   self: Contact;
   contacts: Contact[];
@@ -33,7 +34,7 @@ export interface View {
   draft: { text: string; files: Attachment[] | null };
   active: string;
   minutes: number;
-  theme: "light" | "dark";
+  theme: "system" | "light" | "dark";
   approvals: { token: string; candidate: Contact }[] | null;
 }
 export interface Selection {
@@ -60,6 +61,8 @@ interface API {
     confirm: string,
     create: boolean,
   ): Promise<void>;
+  ChooseVault(): Promise<void>;
+  StartRestore(profile: string): Promise<void>;
   Lock(): Promise<void>;
   Activity(): Promise<void>;
   Select(id: string): Promise<void>;
@@ -94,6 +97,8 @@ function bind<K extends keyof API>(method: K) {
 export const api: API = {
   State: bind("State"),
   Open: bind("Open"),
+  ChooseVault: bind("ChooseVault"),
+  StartRestore: bind("StartRestore"),
   Lock: bind("Lock"),
   Activity: bind("Activity"),
   Select: bind("Select"),

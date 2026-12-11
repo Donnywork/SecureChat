@@ -17,11 +17,14 @@ import (
 type Desktop struct {
 	mu             sync.Mutex
 	ctx            context.Context
+	launchWindow   func(...string) error
+	startRestore   bool
 	path           string
 	dataRoot       string // Exclude all profiles from user-selected export destinations.
 	exchangeDir    string // Shared destination for explicitly exported public identities.
 	identityFolder string // Last folder the user selected in the native folder chooser.
 	backupPath     string // Backup destination selected for the current session.
+	pickVaultFile  func() (string, error)
 	pickFolder     func(title, directory string) (string, error)
 	pickFiles      func(title string) ([]string, error)
 	saveDialog     func(title, filename string) (string, error)
@@ -45,15 +48,16 @@ type approval struct {
 	bytes     int64
 }
 type View struct {
-	Phase     string         `json:"phase"`
-	Self      chat.Contact   `json:"self"`
-	Contacts  []chat.Contact `json:"contacts"`
-	Messages  []chat.Message `json:"messages"`
-	Draft     chat.Draft     `json:"draft"`
-	Active    string         `json:"active"`
-	Minutes   int            `json:"minutes"`
-	Theme     string         `json:"theme"`
-	Approvals []approval     `json:"approvals"`
+	Phase        string         `json:"phase"`
+	StartRestore bool           `json:"startRestore,omitempty"`
+	Self         chat.Contact   `json:"self"`
+	Contacts     []chat.Contact `json:"contacts"`
+	Messages     []chat.Message `json:"messages"`
+	Draft        chat.Draft     `json:"draft"`
+	Active       string         `json:"active"`
+	Minutes      int            `json:"minutes"`
+	Theme        string         `json:"theme"`
+	Approvals    []approval     `json:"approvals"`
 }
 
 var errLocked = errors.New("unlock your vault first")
@@ -142,6 +146,7 @@ func (d *Desktop) Open(name, password, confirm string, create bool) error {
 	if len(rows) > 0 {
 		d.minutes, _ = strconv.Atoi(string(rows[0][0]))
 	}
+	d.startRestore = false
 	d.session = c
 	d.last = time.Now()
 	d.pending = nil
@@ -150,10 +155,11 @@ func (d *Desktop) Open(name, password, confirm string, create bool) error {
 func (d *Desktop) State() (View, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	v := View{Phase: "locked", Theme: "light", Minutes: d.minutes}
+	v := View{Phase: "locked", Theme: "system", Minutes: d.minutes}
 	if d.session == nil {
 		if _, err := os.Stat(d.path); errors.Is(err, os.ErrNotExist) {
 			v.Phase = "new"
+			v.StartRestore = d.startRestore
 		}
 		return v, nil
 	}
@@ -210,10 +216,19 @@ func (d *Desktop) Password(old, next, confirm string) error {
 }
 func (d *Desktop) Settings(minutes int, theme string) error {
 	return d.with(func(c *chat.Chat) error {
-		if minutes < 0 || minutes > 240 || (theme != "light" && theme != "dark") {
+		if minutes < 0 || minutes > 240 || (theme != "system" && theme != "light" && theme != "dark") {
 			return errors.New("invalid settings")
 		}
-		err := c.Vault.DB.Exec("INSERT OR REPLACE INTO settings VALUES ('minutes',?),('theme',?)", strconv.Itoa(minutes), theme)
+		err := c.Vault.DB.Transaction(func() error {
+			if err := c.Vault.DB.Exec("INSERT OR REPLACE INTO settings VALUES ('minutes',?)", strconv.Itoa(minutes)); err != nil {
+				return err
+			}
+			// An absent override follows the system and keeps backups readable by older releases.
+			if theme == "system" {
+				return c.Vault.DB.Exec("DELETE FROM settings WHERE id='theme'")
+			}
+			return c.Vault.DB.Exec("INSERT OR REPLACE INTO settings VALUES ('theme',?)", theme)
+		})
 		if err == nil {
 			d.minutes = minutes
 		}
@@ -324,5 +339,6 @@ func (d *Desktop) FinishRestore(accept bool) error {
 		return err
 	}
 	d.staging = ""
+	d.startRestore = false
 	return nil
 }

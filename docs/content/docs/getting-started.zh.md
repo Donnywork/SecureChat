@@ -26,6 +26,10 @@ Start-Process -FilePath $app -ArgumentList '--profile','bob'
 
 确认窗口标题分别显示 Alice 和 Bob 的配置名。在两个窗口分别填写显示名，设置各自的主密码（至少 10 个字符），点击 **Create encrypted vault**。请保存好两套密码。两人在不同设备上使用时，各自正常启动应用并创建自己的保险库即可。
 
+如需打开已有保险库，在锁定或初始设置页面点击 **Open another vault…**，选择目标保险库目录中的 `bootstrap` 文件，在新窗口输入主密码。移动保险库时请将 `bootstrap`、`history` 和 `files/` 放在一起。
+
+新保险库默认跟随系统外观。在 **Settings → Appearance** 中可选择浅色（**Light**）、深色（**Dark**）或跟随系统（**Follow system**）。
+
 ## 交换并核验身份
 
 1. 点击侧边栏底部自己的名字，打开 **My identity**。用 **Browse…** 选目录，点击 **Save identity file**，把公开的 `.pqidentity` 文件交给对方。

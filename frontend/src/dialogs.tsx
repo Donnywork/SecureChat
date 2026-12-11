@@ -3,6 +3,7 @@ import {
   Button,
   Checkbox,
   FormControlLabel,
+  MenuItem,
   Tab,
   Tabs,
   TextField,
@@ -163,10 +164,12 @@ export function Backup({
   return (
     <section>
       <p>
-        Your identity and private keys are included. Each selected conversation
-        includes its contact and historical keys. Drafts and attachments follow
-        the conversation selection.
+        Backups use AES-256-GCM encryption and the master password used at
+        export. Your identity and private keys are included. Each selected
+        conversation includes its contact and historical keys. Drafts and
+        attachments follow the conversation selection.
       </p>
+      <RestoreProfile run={run} busy={busy} />
       <fieldset disabled={busy} className="backup-options">
         <legend>Include in backup</legend>
         <div className="checks">
@@ -282,7 +285,6 @@ export function Backup({
           Backup saved to {savedPath}
         </p>
       )}
-      <RestoreHelp />
     </section>
   );
 }
@@ -296,19 +298,17 @@ export function Settings({ v, run }: { v: View; run: Run }) {
     [confirm, setConfirm] = useState("");
   return (
     <section>
-      <FormControlLabel
-        control={
-          <Checkbox
-            checked={v.theme === "dark"}
-            onChange={() =>
-              run(() =>
-                api.Settings(v.minutes, v.theme === "dark" ? "light" : "dark"),
-              )
-            }
-          />
-        }
-        label="Dark theme"
-      />
+      <TextField
+        select
+        fullWidth
+        label="Appearance"
+        value={v.theme}
+        onChange={(e) => run(() => api.Settings(v.minutes, e.target.value))}
+      >
+        <MenuItem value="system">Follow system</MenuItem>
+        <MenuItem value="light">Light</MenuItem>
+        <MenuItem value="dark">Dark</MenuItem>
+      </TextField>
       <div className="row">
         <TextField
           type="number"
@@ -380,24 +380,60 @@ export function Settings({ v, run }: { v: View; run: Run }) {
   );
 }
 
-function RestoreHelp() {
-  return (
-    <details className="verify-identity">
-      <summary>Restore into a fresh profile</summary>
-      <p>
-        Launch this app again with <code>--profile recovered</code> using an
-        unused profile name. Choose <b>Restore a backup</b> on the setup screen.
-        Use the backup password to unlock the restored vault.
-      </p>
-    </details>
+function RestoreProfile({ run, busy }: { run: Run; busy: boolean }) {
+  const [choosing, choose] = useState(false);
+  const [profile, setProfile] = useState("");
+  const [opened, setOpened] = useState("");
+  return choosing ? (
+    <form
+      className="fields"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void run(async () => {
+          await api.StartRestore(profile);
+          setOpened(profile);
+          choose(false);
+          setProfile("");
+        });
+      }}
+    >
+      <TextField
+        autoFocus
+        required
+        name="restore-profile"
+        label="New profile name"
+        value={profile}
+        helperText="Choose an unused name for the restored vault. It opens in its own window."
+        onChange={(e) => setProfile(e.target.value)}
+      />
+      <Button type="submit" variant="outlined" disabled={busy || !profile}>
+        Continue to restore
+      </Button>
+      <Button disabled={busy} onClick={() => choose(false)}>
+        Cancel
+      </Button>
+    </form>
+  ) : (
+    <>
+      <Button
+        disabled={busy}
+        onClick={() => {
+          setOpened("");
+          choose(true);
+        }}
+      >
+        Restore a backup
+      </Button>
+      {opened && <p role="status">Continue in the {opened} window.</p>}
+    </>
   );
 }
 
-export function Gate({ v, run }: { v: View; run: Run }) {
+export function Gate({ v, run, busy }: { v: View; run: Run; busy: boolean }) {
   const [name, setName] = useState(""),
     [pass, setPass] = useState(""),
     [confirm, setConfirm] = useState(""),
-    [restore, setRestore] = useState(false),
+    [restore, setRestore] = useState(!!v.startRestore),
     [review, setReview] = useState<Summary>();
   const create = v.phase === "new";
   return (
@@ -508,7 +544,12 @@ export function Gate({ v, run }: { v: View; run: Run }) {
             {restore ? "Back to setup" : "Restore a backup"}
           </Button>
         )}
-        {!create && <RestoreHelp />}
+        {!create && <RestoreProfile run={run} busy={busy} />}
+        {!restore && (
+          <Button disabled={busy} onClick={() => run(() => api.ChooseVault())}>
+            Open another vault…
+          </Button>
+        )}
       </div>
     </main>
   );

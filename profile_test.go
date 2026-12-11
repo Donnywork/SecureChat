@@ -22,8 +22,13 @@ func TestProfileLaunchArgs(t *testing.T) {
 		{args: []string{"--profile", "alice"}, name: "alice"},
 		{args: []string{"--profile=bob"}, name: "bob"},
 		{args: []string{"alice"}, invalid: true},
+		{args: []string{"--vault="}, invalid: true},
+		{args: []string{"--vault", "one", "--vault", "two"}, invalid: true},
+		{args: []string{"--vault", "bootstrap", "--profile", "alice"}, invalid: true},
+		{args: []string{"--vault", "bootstrap", "--restore"}, invalid: true},
 	} {
-		name, err := launchArgs(tc.args, io.Discard)
+		opts, err := launchArgs(tc.args, io.Discard)
+		name := opts.profile
 		if (err != nil) != tc.invalid || name != tc.name {
 			t.Errorf("%q: got %q, %v", tc.args, name, err)
 		}

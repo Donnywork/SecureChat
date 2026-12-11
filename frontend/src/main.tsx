@@ -206,7 +206,9 @@ function App() {
     }
   }, [v]);
   const prefersDark = useMediaQuery("(prefers-color-scheme: dark)");
-  const mode = v?.phase === "open" ? v.theme : prefersDark ? "dark" : "light";
+  const preference = v?.phase === "open" ? v.theme : "system";
+  const mode =
+    preference === "system" ? (prefersDark ? "dark" : "light") : preference;
   const theme = useMemo(
     () =>
       createTheme({
@@ -335,12 +337,12 @@ function App() {
   );
   return (
     <ThemeProvider theme={theme}>
-      <CssBaseline />
+      <CssBaseline enableColorScheme />
       <div className="app" data-theme={theme.palette.mode}>
         {!v ? (
           <main className="gate">Opening vault…</main>
         ) : v.phase !== "open" ? (
-          <Gate key={v.phase} v={v} run={run} />
+          <Gate key={v.phase} v={v} run={run} busy={busy} />
         ) : (
           <>
             <Sidebar

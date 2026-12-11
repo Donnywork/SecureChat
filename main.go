@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"securechat/internal/profilelock"
@@ -21,7 +22,7 @@ import (
 var embedded embed.FS
 
 // Set only by the desktop smoke-test build tag.
-var smokeSetup func(*Desktop, *application.Options) func()
+var smokeSetup func(*Desktop, *application.Options, *launchProfile) func()
 
 var smokeReady func(*application.WebviewWindow)
 
@@ -41,8 +42,21 @@ func saveFile(title, filename string) (string, error) {
 	}).PromptForSingleSelection()
 }
 
+func launchDesktop(args ...string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(exe, args...)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
+}
+
 func main() {
-	name, err := launchArgs(os.Args[1:], os.Stderr)
+	args, err := launchArgs(os.Args[1:], os.Stderr)
 	if errors.Is(err, flag.ErrHelp) {
 		return
 	}
@@ -59,7 +73,10 @@ func main() {
 		panic(err)
 	}
 	dataRoot := filepath.Join(root, "SecureChat")
-	p, err := resolveProfile(dataRoot, name)
+	p, err := resolveProfile(dataRoot, args.profile)
+	if args.vaultFile != "" {
+		p, err = profileForVault(dataRoot, args.vaultFile)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
@@ -69,17 +86,23 @@ func main() {
 		panic("home directory unavailable")
 	}
 	d := &Desktop{
-		path: filepath.Join(p.dir, "vault"), dataRoot: dataRoot,
-		exchangeDir: filepath.Join(home, "Secure Chat Exports"),
-		pickFolder:  openFolder, saveDialog: saveFile,
+		path: p.vault, dataRoot: dataRoot, startRestore: args.restore,
+		launchWindow: launchDesktop,
+		exchangeDir:  filepath.Join(home, "Secure Chat Exports"),
+		pickFolder:   openFolder, saveDialog: saveFile,
 	}
-	openFiles := func(title string) *application.OpenFileDialogStruct {
+	openFiles := func(title, directory string) *application.OpenFileDialogStruct {
 		app := application.Get()
 		win, _ := app.Window.GetByName("main")
-		return app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{Window: win, Title: title, CanChooseFiles: true})
+		return app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+			Window: win, Title: title, Directory: directory, CanChooseFiles: true,
+		})
 	}
-	d.pickFiles = func(title string) ([]string, error) { return openFiles(title).PromptForMultipleSelection() }
-	d.pickFile = func(title string) (string, error) { return openFiles(title).PromptForSingleSelection() }
+	d.pickFiles = func(title string) ([]string, error) { return openFiles(title, "").PromptForMultipleSelection() }
+	d.pickFile = func(title string) (string, error) { return openFiles(title, "").PromptForSingleSelection() }
+	d.pickVaultFile = func() (string, error) {
+		return openFiles("Open another vault — choose its bootstrap file", d.dataRoot).PromptForSingleSelection()
+	}
 	opts := application.Options{
 		Name:       "Secure Chat",
 		Assets:     application.AssetOptions{Handler: application.BundledAssetFileServer(assets), DisableLogging: true},
@@ -97,13 +120,20 @@ func main() {
 			},
 		},
 	}
-	if name != "" {
+	if p.dir == p.vault {
+		// Keep the WebView's data outside a portable vault.
+		opts.Windows.WebviewUserDataPath = filepath.Join(dataRoot, "webviews", p.lockID)
+	} else if p.dir != dataRoot {
 		opts.Windows.WebviewUserDataPath = filepath.Join(p.dir, "webview")
 	}
 	if smokeSetup != nil {
-		defer smokeSetup(d, &opts)()
+		defer smokeSetup(d, &opts, &p)()
 	}
-	lock, err := profilelock.Acquire(filepath.Dir(d.path))
+	if err := os.MkdirAll(d.dataRoot, 0700); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	lock, err := profilelock.Acquire(p.dir)
 	if errors.Is(err, profilelock.ErrInUse) {
 		requestProfileWindow(p.lockID)
 		fmt.Fprintf(os.Stderr, "%s is already open. Switch to its existing window.\n", p.title)

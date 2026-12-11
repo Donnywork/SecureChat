@@ -100,6 +100,17 @@ func readHeader(dir string) ([]byte, error) {
 	defer f.Close()
 	return io.ReadAll(io.LimitReader(f, HeaderSize+1))
 }
+
+// HasHeader recognizes an existing vault without reading its contents or asking for a password.
+func HasHeader(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, "bootstrap"))
+	if err != nil || !info.Mode().IsRegular() || info.Size() != HeaderSize {
+		return false
+	}
+	header, err := readHeader(dir)
+	return err == nil && len(header) == HeaderSize && string(header[:8]) == vaultMagic
+}
+
 func (v *Vault) CheckPassword(password string) error {
 	header, err := readHeader(v.Dir)
 	if err != nil {

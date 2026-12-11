@@ -590,15 +590,9 @@ article {
   gap: 8px;
   flex-wrap: wrap;
 }
-.folder-controls select {
+.folder-select {
   flex: 1;
   min-width: 0;
-  background: var(--paper);
-  color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  font: inherit;
-  padding: 9px;
 }
 .chosen-folder {
   overflow-wrap: anywhere;

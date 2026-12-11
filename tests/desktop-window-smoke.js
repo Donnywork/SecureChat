@@ -1,0 +1,36 @@
+async function desktopWindowSmoke(action) {
+  const { Call, Events } = await import("/wails/runtime.js");
+  const button = name => [...document.querySelectorAll("button")].find(b => b.textContent === name);
+  async function waitFor(check, label) {
+    for (let i = 0; i < 200; i++) {
+      if (check()) return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw Error("Timed out waiting for " + label);
+  }
+  function password(value) {
+    const input = document.querySelector('input[type="password"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+    input.dispatchEvent(new Event("input", {bubbles: true}));
+  }
+  try {
+    if (action === "restore") {
+      await waitFor(() => button("Select backup and review"), "restore form");
+      password("smoke password");
+      button("Select backup and review").click();
+      await waitFor(() => button("Restore into a new vault"), "backup review");
+      if (!document.body.innerText.includes("3 messages")) throw Error("Incorrect restore summary");
+      button("Restore into a new vault").click();
+    }
+    await waitFor(() => button("Unlock vault"), "selected vault");
+    password("smoke password");
+    button("Unlock vault").click();
+    await waitFor(() => document.querySelector("aside"), "unlocked vault");
+    const state = await Call.ByName("main.Desktop.State");
+    const expected = action === "restore" ? "Synthetic smoke identity" : "Smoke peer";
+    if (state.self.name !== expected) throw Error("Unlocked the wrong identity");
+    Events.Emit("smoke-window-result", "ok");
+  } catch (err) {
+    Events.Emit("smoke-window-result", String(err));
+  }
+}

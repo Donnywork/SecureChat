@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button } from "@mui/material";
+import { Button, MenuItem, Select } from "@mui/material";
 import { api, type Contact } from "./api";
 import { Fingerprints } from "./dialogs";
 
@@ -51,18 +51,23 @@ export function IdentityPanel({ self }: { self: Contact }) {
       <fieldset className="destination" disabled={busy}>
         <legend>Save location</legend>
         <div className="folder-controls">
-          <select
-            aria-label="Save location"
+          <Select
+            className="folder-select"
+            size="small"
+            disabled={busy}
+            inputProps={{ "aria-label": "Save location" }}
             value={location}
             onChange={(e) => {
               select(e.target.value as Destination);
               report(undefined);
             }}
           >
-            <option value="exports">Secure Chat Exports (home folder)</option>
-            <option value="downloads">Downloads (home folder)</option>
-            {folder && <option value="chosen">{folder}</option>}
-          </select>
+            <MenuItem value="exports">
+              Secure Chat Exports (home folder)
+            </MenuItem>
+            <MenuItem value="downloads">Downloads (home folder)</MenuItem>
+            {folder && <MenuItem value="chosen">{folder}</MenuItem>}
+          </Select>
           <Button variant="outlined" onClick={browse}>
             Browse…
           </Button>

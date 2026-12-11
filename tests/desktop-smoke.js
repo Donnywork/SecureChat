@@ -1,4 +1,4 @@
-async function desktopSmoke(identity) {
+async function desktopSmoke(identity, canChangeAppearance) {
   const { Call, Events } = await import("/wails/runtime.js");
   const api = new Proxy({}, {
     get: (_, method) => (...args) => Call.ByName(`main.Desktop.${method}`, ...args),
@@ -32,6 +32,23 @@ async function desktopSmoke(identity) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
+  async function selectOption(control, label) {
+    control.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true}));
+    const option = () => [...document.querySelectorAll('[role="listbox"] [role="option"]')].find(el => el.textContent === label);
+    await until(option, "themed option " + label);
+    option().click();
+    await until(() => control.textContent.includes(label) && control.getAttribute("aria-expanded") === "false", "selected " + label);
+  }
+
+  function nextWindow(action) {
+    return new Promise((resolve, reject) => {
+      const off = Events.On("smoke-window", ({data}) => {
+        off();
+        if (data === action + " ok") resolve(); else reject(Error(data));
+      });
+    });
+  }
+
   const edit = (value) => fill(editor(), value);
 
   try {
@@ -41,8 +58,29 @@ async function desktopSmoke(identity) {
     await until(() => has("Start a conversation"), "open vault");
     button("Profile menu").click();
     await until(() => button("My identity"), "profile menu");
+    button("Settings").click();
+    await until(() => document.querySelector('[role="combobox"]')?.textContent === "Follow system", "default system appearance");
+    const system = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    const opposite = system === "dark" ? "Light" : "Dark";
+    const mode = () => document.querySelector(".app").dataset.theme;
+    if (mode() !== system) throw Error("Unlocked appearance differs from the system");
+    const appearance = document.querySelector('[role="combobox"]');
+    if (canChangeAppearance) {
+      Events.Emit("smoke-appearance", opposite.toLowerCase());
+      await until(() => mode() === opposite.toLowerCase(), "live system appearance change while unlocked");
+      Events.Emit("smoke-appearance", system);
+      await until(() => mode() === system, "original system appearance");
+    }
+    await selectOption(appearance, opposite);
+    await until(() => mode() === opposite.toLowerCase() && !document.querySelector(".operation-status"), "explicit appearance");
+    await selectOption(appearance, "Follow system");
+    await until(() => mode() === system && !document.querySelector(".operation-status"), "following system again");
+    button("Close", appearance.closest('[role="dialog"]')).click();
+    button("Profile menu").click();
+    await until(() => button("My identity"), "profile menu after settings");
     button("My identity").click();
     await until(() => button("Browse…"), "identity folder picker");
+    await selectOption(document.querySelector('[role="combobox"][aria-label="Save location"]'), "Downloads (home folder)");
     button("Browse…").click();
     await until(() => has("No folder selected"), "cancelled folder choice");
     button("Browse…").click();
@@ -151,6 +189,22 @@ async function desktopSmoke(identity) {
     await until(() => button("Save encrypted backup")?.matches(":enabled"), "enabled backup save");
     button("Save encrypted backup").click();
     await until(() => has("Backup saved to") && has("smoke.pqbackup"), "saved backup path");
+    await until(() => button("Restore a backup")?.matches(":enabled"), "restore action after saving");
+    button("Restore a backup").click();
+    const newName = () => document.querySelector('input[name="restore-profile"]');
+    await until(newName, "restore profile field");
+    fill(newName(), "smoke-recovered");
+    await until(() => button("Continue to restore")?.matches(":enabled"), "restore launcher");
+    const restored = nextWindow("restore");
+    button("Continue to restore").click();
+    await restored;
+    await api.Lock();
+    await until(() => button("Restore a backup") && button("Open another vault…"), "vault actions on lock screen");
+    const opened = nextWindow("open");
+    button("Open another vault…").click();
+    await opened;
+    if ((await api.State()).phase !== "locked") throw Error("Opening another vault unlocked the original");
+    await api.Open("", "smoke password", "", false);
     Events.Emit("smoke-result", "ok");
   } catch (err) {
     Events.Emit("smoke-result", String(err));

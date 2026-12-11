@@ -24,7 +24,7 @@ var errCancel = errors.New("cancelled")
 
 const maxArmor = 16 << 20
 
-// Called inside with. A native dialog can outlive its session or conversation.
+// Called with d.mu held. A native dialog can outlive its session or conversation.
 func (d *Desktop) pickUnlocked(pick func() (string, error)) (path string, err error) {
 	session, active := d.session, d.active
 	d.mu.Unlock()
@@ -62,7 +62,7 @@ func exportDirectory(dataRoot, path string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if os.SameFile(root, info) {
+		if os.SameFile(root, info) || vault.HasHeader(current) {
 			return "", errors.New("choose a destination outside the vault profile")
 		}
 		if current == filepath.Dir(current) {
@@ -283,7 +283,7 @@ func (d *Desktop) importPath(c *chat.Chat, path string) (string, error) {
 	}
 	armor := bytes.HasPrefix(prefix, []byte("-----BEGIN PQ "))
 	if ext == ".pqbackup" || bytes.HasPrefix(prefix, []byte(vault.BackupMagic)) {
-		return "", errors.New("restore a backup from the first-launch screen")
+		return "", errors.New("choose Restore a backup in Backup or on the lock screen")
 	}
 	if !pq.HasExchangePrefix(prefix) && !armor && ext != ".pqmsg" && ext != ".pqidentity" {
 		if d.active == "" {
