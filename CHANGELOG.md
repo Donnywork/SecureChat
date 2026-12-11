@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0](https://github.com/Donnywork/SecureChat/compare/v0.2.0...v0.3.0) (2026-12-11)
+
+
+### Features
+
+* **backup:** review conversations and choose individual attachments ([ddd8914](https://github.com/Donnywork/SecureChat/commit/ddd89147ec2c8eddccf9298c900f3a7b60d74477))
+* **desktop:** follow system appearance and open or restore vaults ([ff143c7](https://github.com/Donnywork/SecureChat/commit/ff143c7af0e5bb0142f15b7b51073582b7fb0654))
+* **desktop:** improve vault opening and selective backups ([11e072b](https://github.com/Donnywork/SecureChat/commit/11e072b92e57ae3851ccd37df18d027fe77da82c))
+
+
+### Bug Fixes
+
+* **sidebar:** round the profile row hover highlight ([e712629](https://github.com/Donnywork/SecureChat/commit/e7126296aa6eeea28ea6dd0f69d6763f73c871be))
+
 ## [0.2.0](https://github.com/Donnywork/SecureChat/compare/v0.1.0...v0.2.0) (2026-12-10)
 
 
