@@ -42,10 +42,25 @@ export interface Selection {
   all: boolean;
   conversations: string[];
   attachments: boolean;
+  pickedFiles: { contact: string; blob: string }[];
+  revision?: number;
   drafts: boolean;
   settings: boolean;
 }
+export interface BackupFile extends Attachment {
+  contact: string;
+  draft: boolean;
+}
+export interface BackupCatalog {
+  revision: number;
+  files: BackupFile[] | null;
+  conversationBytes: Record<string, number>;
+  unknownSizes?: Record<string, boolean>;
+}
 export interface Summary {
+  attachments: number;
+  revision: number;
+  conversationBytes?: Record<string, number>;
   name: string;
   contacts: number;
   messages: number;
@@ -72,6 +87,8 @@ interface API {
   Password(old: string, next: string, confirm: string): Promise<void>;
   Settings(minutes: number, theme: string): Promise<void>;
   Cancel(): Promise<void>;
+  BackupCatalog(conversations: string[] | null): Promise<BackupCatalog>;
+  BackupThumbnail(blob: string): Promise<string>;
   Estimate(s: Selection): Promise<Summary>;
   ChooseBackupDestination(): Promise<string>;
   Backup(password: string, s: Selection, destination: string): Promise<void>;
@@ -108,6 +125,8 @@ export const api: API = {
   Password: bind("Password"),
   Settings: bind("Settings"),
   Cancel: bind("Cancel"),
+  BackupCatalog: bind("BackupCatalog"),
+  BackupThumbnail: bind("BackupThumbnail"),
   Estimate: bind("Estimate"),
   ChooseBackupDestination: bind("ChooseBackupDestination"),
   Backup: bind("Backup"),

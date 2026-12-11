@@ -3,7 +3,6 @@ package chat
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -29,24 +28,13 @@ func TestBackupRestore(t *testing.T) {
 	must(t, b.Accept(third.Bundle))
 	for _, attachments := range []bool{true, false} {
 		s := Selection{Conversations: []string{a.Self.ID}, Attachments: attachments, All: attachments, Contacts: attachments, Drafts: attachments, Settings: attachments}
-		snapshot, _, err := b.snapshot(s, true)
-		must(t, err)
-		manifest, err := json.Marshal(snapshot)
-		must(t, err)
-		wantBytes := int64(len(manifest) + 1024)
-		clear(manifest)
-		for _, id := range snapshot.Files {
-			info, err := os.Stat(filepath.Join(b.Vault.Dir, "files", id))
-			must(t, err)
-			wantBytes += info.Size()
-		}
 		estimate, err := b.Estimate(s)
 		must(t, err)
-		if estimate.Bytes != wantBytes {
-			t.Fatalf("estimate %d bytes, want %d", estimate.Bytes, wantBytes)
-		}
 		var backup bytes.Buffer
 		must(t, b.Backup(context.Background(), "test password", s, &backup, nil))
+		if estimate.Bytes != int64(backup.Len()) {
+			t.Fatalf("estimated %d bytes, wrote %d", estimate.Bytes, backup.Len())
+		}
 		p := filepath.Join(t.TempDir(), "restored")
 		_, err = Restore(context.Background(), p, "wrong", bytes.NewReader(backup.Bytes()), nil)
 		if err == nil {
@@ -200,12 +188,135 @@ func TestRestoreRejectsInconsistentRecords(t *testing.T) {
 		"invalid settings":   func(b *backupData) { b.Settings = [][][]byte{{[]byte("minutes"), []byte("-1")}} },
 	} {
 		t.Run(name, func(t *testing.T) {
-			b, _, err := bob.snapshot(selection, true)
+			b, _, err := bob.snapshot(selection, true, nil)
 			must(t, err)
 			corrupt(&b)
 			if _, err = b.validateRecords(bob.Self); err == nil {
 				t.Fatal("accepted inconsistent records")
 			}
 		})
+	}
+}
+
+func TestBackupPicksIndividualFilesAndClosesEnvelopeDependencies(t *testing.T) {
+	owner, alice, bob := person(t, "Owner"), person(t, "Alice"), person(t, "Bob")
+	for _, p := range []*Chat{alice, bob} {
+		must(t, owner.Accept(p.Bundle))
+	}
+	peer := alice.Self.ID
+	must(t, owner.Attach(peer, "empty.txt", strings.NewReader(""), 0))
+	content := strings.Repeat("x", (1<<20)+23)
+	must(t, owner.Attach(peer, "large.bin", strings.NewReader(content), int64(len(content))))
+	must(t, owner.Post(peer))
+	msgs, err := owner.Messages(peer)
+	must(t, err)
+	m := msgs[0]
+	must(t, owner.saveDraft(peer, Draft{Text: "old client draft", Prepared: m.ID}))
+	must(t, owner.Attach(bob.Self.ID, "other.txt", strings.NewReader("z"), 1))
+	catalog, err := owner.BackupCatalog(nil)
+	must(t, err)
+	if len(catalog.Files) != 3 || catalog.ConversationBytes[peer] <= catalog.ConversationBytes[bob.Self.ID] {
+		t.Fatal("incomplete inventory", catalog)
+	}
+	// A shared file in another conversation has its own choice but occupies one archive member.
+	must(t, owner.saveDraft(bob.Self.ID, Draft{Files: []Attachment{m.Files[1]}}))
+	s := Selection{Conversations: []string{peer}, Drafts: true, Attachments: true, Revision: &catalog.Revision}
+	if _, err := owner.Estimate(s); err == nil {
+		t.Fatal("review accepted stale file inventory")
+	}
+	s.Revision = nil
+	catalog, err = owner.BackupCatalog(nil)
+	must(t, err)
+	if catalog.ConversationBytes[bob.Self.ID] < int64(len(content)) || len(catalog.Files) != 3 || !catalog.Files[2].Draft || catalog.Files[2].Contact != bob.Self.ID {
+		t.Fatal("shared draft attachment unavailable in second conversation", catalog.Files)
+	}
+	selection := []FileChoice{{Contact: peer, Blob: m.Files[1].Blob}}
+	for _, tc := range []struct {
+		name      string
+		picks     []FileChoice
+		wantFiles int
+		complete  bool
+	}{
+		{"legacy all", nil, 3, true},
+		{"explicit none", []FileChoice{}, 0, false},
+		{"one file", selection, 1, false},
+		{"other conversation", []FileChoice{{Contact: bob.Self.ID, Blob: m.Files[1].Blob}}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s.PickedFiles = tc.picks
+			est, err := owner.Estimate(s)
+			must(t, err)
+			var archive bytes.Buffer
+			must(t, owner.Backup(t.Context(), "test password", s, &archive, nil))
+			if est.Bytes != int64(archive.Len()) || est.Files != tc.wantFiles || est.ConversationBytes[peer] == 0 || est.ConversationBytes[bob.Self.ID] != 0 {
+				t.Fatal("estimate differs from archive or selected peer", est, archive.Len())
+			}
+			dst := filepath.Join(t.TempDir(), "vault")
+			result, err := Restore(t.Context(), dst, "test password", &archive, nil)
+			must(t, err)
+			v, err := vault.Open(dst, "test password")
+			must(t, err)
+			c, err := Load(v)
+			must(t, err)
+			defer c.Close()
+			d, err := c.Draft(peer)
+			must(t, err)
+			if (d.Prepared != "") != tc.complete || result.Bytes != est.Bytes || result.Attachments != est.Attachments {
+				t.Fatal("restore lost selection or kept a stale prepared message", result, est, d)
+			}
+			row, err := c.Vault.DB.Query("SELECT envelope FROM messages")
+			must(t, err)
+			if (len(row[0][0]) != 0) != tc.complete {
+				t.Fatal("excluded content survived in cached envelope")
+			}
+			got, err := c.Messages(peer)
+			must(t, err)
+			for i, f := range got[0].Files {
+				want := tc.complete || tc.name == "one file" && i == 1
+				if (f.Blob != "") != want || f.FileInfo != m.Files[i].FileInfo {
+					t.Fatal("restored attachment mismatch", f)
+				}
+				if !want {
+					if _, err := os.Stat(filepath.Join(dst, "files", m.Files[i].Blob)); !os.IsNotExist(err) {
+						t.Fatal("omitted blob written", err)
+					}
+				}
+			}
+		})
+	}
+	s.Revision = &catalog.Revision
+	must(t, owner.SetText(peer, "changed after review"))
+	var out bytes.Buffer
+	if err := owner.Backup(t.Context(), "test password", s, &out, nil); err == nil || out.Len() != 0 {
+		t.Fatal("stale review wrote a backup", err)
+	}
+}
+
+func TestBackupCanExcludeMissingAttachment(t *testing.T) {
+	owner, peer := person(t, "Owner"), person(t, "Contact")
+	must(t, owner.Accept(peer.Bundle))
+	id := peer.Self.ID
+	must(t, owner.Attach(id, "unavailable.txt", strings.NewReader("missing"), 7))
+	draft, err := owner.Draft(id)
+	must(t, err)
+	blob := filepath.Join(owner.Vault.Dir, "files", draft.Files[0].Blob)
+	must(t, os.Rename(blob, blob+".unavailable"))
+
+	catalog, err := owner.BackupCatalog(nil)
+	must(t, err)
+	if !catalog.UnknownSizes[id] || len(catalog.Files) != 1 {
+		t.Fatal("missing attachment cannot be identified in the picker", catalog)
+	}
+	s := Selection{Conversations: []string{id}, Drafts: true, Attachments: true, Revision: &catalog.Revision}
+	if _, err := owner.Estimate(s); !os.IsNotExist(err) {
+		t.Fatal("estimated an unavailable attachment", err)
+	}
+	s.PickedFiles = []FileChoice{}
+	est, err := owner.Estimate(s)
+	must(t, err)
+	var out bytes.Buffer
+	must(t, owner.Backup(t.Context(), "test password", s, &out, nil))
+	if est.Bytes != int64(out.Len()) || est.Attachments != 0 || est.Drafts != 1 {
+		t.Fatal("unexpected export after omitting the missing file", est, out.Len())
 	}
 }

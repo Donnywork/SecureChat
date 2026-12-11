@@ -20,10 +20,11 @@ type Desktop struct {
 	launchWindow   func(...string) error
 	startRestore   bool
 	path           string
-	dataRoot       string // Exclude all profiles from user-selected export destinations.
-	exchangeDir    string // Shared destination for explicitly exported public identities.
-	identityFolder string // Last folder the user selected in the native folder chooser.
-	backupPath     string // Backup destination selected for the current session.
+	dataRoot       string                     // Exclude all profiles from user-selected export destinations.
+	exchangeDir    string                     // Shared destination for explicitly exported public identities.
+	identityFolder string                     // Last folder the user selected in the native folder chooser.
+	backupImages   map[string]chat.Attachment // Preview only attachments listed in this session.
+	backupPath     string                     // Backup destination selected for the current session.
 	pickVaultFile  func() (string, error)
 	pickFolder     func(title, directory string) (string, error)
 	pickFiles      func(title string) ([]string, error)
@@ -90,6 +91,7 @@ func (d *Desktop) closeSession() {
 	d.active = ""
 	d.identityFolder = ""
 	d.backupPath = ""
+	d.backupImages = nil
 	d.pending = nil
 	if d.staging != "" {
 		os.RemoveAll(d.staging)
@@ -258,6 +260,25 @@ func (d *Desktop) progress() func(int64) {
 		}
 	}
 }
+func (d *Desktop) BackupCatalog(conversations []string) (chat.BackupCatalog, error) {
+	var catalog chat.BackupCatalog
+	err := d.with(func(c *chat.Chat) error {
+		var err error
+		catalog, err = c.BackupCatalog(conversations)
+		if err != nil {
+			return err
+		}
+		d.backupImages = make(map[string]chat.Attachment)
+		for _, f := range catalog.Files {
+			if f.Size <= maxPreviewBytes {
+				d.backupImages[f.Blob] = f.Attachment
+			}
+		}
+		return nil
+	})
+	return catalog, err
+}
+
 func (d *Desktop) Estimate(s chat.Selection) (chat.Summary, error) {
 	var out chat.Summary
 	err := d.with(func(c *chat.Chat) error { var err error; out, err = c.Estimate(s); return err })

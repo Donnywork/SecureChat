@@ -7,6 +7,8 @@ import (
 	_ "embed"
 	"encoding/pem"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -62,7 +64,19 @@ func init() {
 			}
 			inputFiles = append(inputFiles, path)
 		}
-		d.pickFiles = func(string) ([]string, error) { return inputFiles, nil }
+		thumbPath := filepath.Join(root, "diagram.png")
+		var thumb bytes.Buffer
+		if err := png.Encode(&thumb, image.NewRGBA(image.Rect(0, 0, 320, 180))); err != nil {
+			panic(err)
+		}
+		if err := os.WriteFile(thumbPath, thumb.Bytes(), 0600); err != nil {
+			panic(err)
+		}
+		d.pickFiles = func(string) ([]string, error) {
+			files := inputFiles
+			inputFiles = []string{thumbPath}
+			return files, nil
+		}
 		peer := &Desktop{path: filepath.Join(root, "peer")}
 		if err := peer.Open("Smoke peer", "smoke password", "smoke password", true); err != nil {
 			panic(err)

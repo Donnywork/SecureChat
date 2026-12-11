@@ -29,6 +29,12 @@ async function desktopWindowSmoke(action) {
     const state = await Call.ByName("main.Desktop.State");
     const expected = action === "restore" ? "Synthetic smoke identity" : "Smoke peer";
     if (state.self.name !== expected) throw Error("Unlocked the wrong identity");
+    if (action === "restore") {
+      await Call.ByName("main.Desktop.Select", state.contacts[0].id);
+      const restored = await Call.ByName("main.Desktop.State");
+      const files = restored.messages[0].files;
+      if (files[0].blob || !files[1].blob || restored.draft.files[0].name !== "diagram.png") throw Error("Restored files differ from review");
+    }
     Events.Emit("smoke-window-result", "ok");
   } catch (err) {
     Events.Emit("smoke-window-result", String(err));

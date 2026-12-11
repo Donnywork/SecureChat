@@ -10,8 +10,6 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -22,20 +20,40 @@ import (
 )
 
 type Selection struct {
-	Contacts      bool     `json:"contacts"`
-	All           bool     `json:"all"`
-	Conversations []string `json:"conversations"`
-	Attachments   bool     `json:"attachments"`
-	Drafts        bool     `json:"drafts"`
-	Settings      bool     `json:"settings"`
+	Contacts      bool         `json:"contacts"`
+	All           bool         `json:"all"`
+	Conversations []string     `json:"conversations"`
+	PickedFiles   []FileChoice `json:"pickedFiles"` // nil includes all available files when Attachments is enabled.
+	Revision      *int64       `json:"revision,omitempty"`
+	Attachments   bool         `json:"attachments"`
+	Drafts        bool         `json:"drafts"`
+	Settings      bool         `json:"settings"`
+}
+type FileChoice struct {
+	Contact string `json:"contact"`
+	Blob    string `json:"blob"`
+}
+type BackupFile struct {
+	Attachment
+	Contact string `json:"contact"`
+	Draft   bool   `json:"draft"`
+}
+type BackupCatalog struct {
+	Revision          int64            `json:"revision"`
+	UnknownSizes      map[string]bool  `json:"unknownSizes,omitempty"`
+	Files             []BackupFile     `json:"files"`
+	ConversationBytes map[string]int64 `json:"conversationBytes"`
 }
 type Summary struct {
-	Name     string `json:"name"`
-	Contacts int    `json:"contacts"`
-	Messages int    `json:"messages"`
-	Drafts   int    `json:"drafts"`
-	Files    int    `json:"files"`
-	Bytes    int64  `json:"bytes"`
+	ConversationBytes map[string]int64 `json:"conversationBytes,omitempty"`
+	Revision          int64            `json:"revision"`
+	Attachments       int              `json:"attachments"`
+	Name              string           `json:"name"`
+	Contacts          int              `json:"contacts"`
+	Messages          int              `json:"messages"`
+	Drafts            int              `json:"drafts"`
+	Files             int              `json:"files"`
+	Bytes             int64            `json:"bytes"`
 }
 type backupData struct {
 	Version                                       int
@@ -87,9 +105,9 @@ func (c *Chat) scanBackupRows(table, key, order string, all bool, ids map[string
 	return nil
 }
 
-func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, error) {
+func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (backupData, Summary, error) {
 	b := backupData{Version: 1, Identity: c.Bundle, Keys: c.keys}
-	summary := Summary{Name: c.Self.Name}
+	summary := Summary{Name: c.Self.Name, ConversationBytes: map[string]int64{}}
 	base, err := json.Marshal(b)
 	if err != nil {
 		return b, summary, err
@@ -107,15 +125,19 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 		} else {
 			size++
 		}
-		if size > maxManifest-metadataBytes {
+		if catalog == nil && size > maxManifest-metadataBytes {
 			return errManifestLimit
 		}
 		metadataBytes += size
 		return nil
 	}
-	addRow := func(dest *[][][]byte, count *int, row [][]byte) error {
+	addRow := func(dest *[][][]byte, count *int, row [][]byte, peer string) error {
+		before := metadataBytes
 		if err := reserveItem(encodedRowSize(row), *count); err != nil {
 			return err
+		}
+		if peer != "" {
+			summary.ConversationBytes[peer] += metadataBytes - before
 		}
 		if retainRows {
 			*dest = append(*dest, row)
@@ -127,46 +149,67 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 	for _, id := range s.Conversations {
 		selected[id] = true
 	}
-	files := map[string]bool{}
-	addFile := func(id string) error {
+	allowed := make(map[FileChoice]bool, len(s.PickedFiles))
+	for _, f := range s.PickedFiles {
+		allowed[f] = true
+	}
+	listed := map[FileChoice]bool{}
+	files := map[string]string{} // blob to conversation; shared bytes are counted once
+	addFile := func(id, contact string) error {
 		if !vault.ValidID(id) {
 			return errors.New("invalid stored file identifier")
 		}
-		if files[id] {
+		if _, seen := files[id]; seen {
 			return nil
 		}
+		before := metadataBytes
 		if err := reserveItem(int64(len(id)+2), len(files)); err != nil {
 			return err
 		}
-		files[id] = true
+		summary.ConversationBytes[contact] += metadataBytes - before
+		files[id] = contact
 		return nil
 	}
-	include := func(f []Attachment) error {
-		for i := range f {
-			if s.Attachments && f[i].Blob != "" {
-				if err := addFile(f[i].Blob); err != nil {
-					return err
-				}
-			} else {
-				f[i].Blob = ""
+	include := func(items []Attachment, contact string, draft bool) (bool, error) {
+		complete := true
+		for i, f := range items {
+			choice := FileChoice{Contact: contact, Blob: f.Blob}
+			if f.Blob == "" || !s.Attachments || (s.PickedFiles != nil && !allowed[choice]) {
+				items[i].Blob = ""
+				complete = false
+				continue
+			}
+			if _, seen := files[f.Blob]; !seen {
+				summary.Attachments++
+			}
+			if catalog != nil && !listed[choice] {
+				catalog.Files = append(catalog.Files, BackupFile{Attachment: f, Contact: contact, Draft: draft})
+				listed[choice] = true
+			}
+			if err := addFile(f.Blob, contact); err != nil {
+				return false, err
 			}
 		}
-		return nil
+		return complete, nil
 	}
+	omittedEnvelope := map[string]bool{}
 	err = c.scanBackupRows("messages", "contact", "contact,created,sender,id", s.All, selected, func(r [][]byte) error {
 		var m Message
 		if err := decode(r[5], &m); err != nil {
 			return err
 		}
-		if err := include(m.Files); err != nil {
+		peer := string(r[2])
+		complete, err := include(m.Files, peer, false)
+		if err != nil {
 			return err
 		}
 		if len(r[6]) > 0 {
-			if s.Attachments || len(m.Files) == 0 {
-				if err := addFile(string(r[6])); err != nil {
+			if complete {
+				if err := addFile(string(r[6]), peer); err != nil {
 					return err
 				}
 			} else {
+				omittedEnvelope[m.ID] = true
 				r[6] = nil
 			}
 		}
@@ -175,7 +218,7 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 			return err
 		}
 		r[5] = body
-		return addRow(&b.Messages, &summary.Messages, r)
+		return addRow(&b.Messages, &summary.Messages, r, peer)
 	})
 	if err != nil {
 		return b, summary, err
@@ -186,10 +229,12 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 			if err := decode(r[1], &d); err != nil {
 				return err
 			}
-			if err := include(d.Files); err != nil {
+			peer := string(r[0])
+			complete, err := include(d.Files, peer, true)
+			if err != nil {
 				return err
 			}
-			if !s.Attachments && len(d.Files) > 0 {
+			if !complete || omittedEnvelope[d.Prepared] {
 				d.Prepared = ""
 			}
 			body, err := json.Marshal(d)
@@ -197,7 +242,7 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 				return err
 			}
 			r[1] = body
-			return addRow(&b.Drafts, &summary.Drafts, r)
+			return addRow(&b.Drafts, &summary.Drafts, r, peer)
 		})
 		if err != nil {
 			return b, summary, err
@@ -209,40 +254,85 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 		dest        *[][][]byte
 		count       *int
 	}{{"contacts", "id", &b.Contacts, &summary.Contacts}, {"history", "id,sign_fp,kem_fp", &b.History, &historyCount}} {
-		err := c.scanBackupRows(table.name, "id", table.order, s.Contacts || s.All, selected, func(r [][]byte) error { return addRow(table.dest, table.count, r) })
+		err := c.scanBackupRows(table.name, "id", table.order, s.Contacts || s.All, selected, func(r [][]byte) error { return addRow(table.dest, table.count, r, "") })
 		if err != nil {
 			return b, summary, err
 		}
 	}
 	if s.Settings {
-		err := c.scanBackupRows("settings", "", "id", true, nil, func(r [][]byte) error { return addRow(&b.Settings, &settingsCount, r) })
+		err := c.scanBackupRows("settings", "", "id", true, nil, func(r [][]byte) error { return addRow(&b.Settings, &settingsCount, r, "") })
 		if err != nil {
 			return b, summary, err
 		}
 	}
-	for id := range files {
-		stat, err := os.Stat(filepath.Join(c.Vault.Dir, "files", id))
+	archiveBytes := entrySpan(metadataBytes) + 1024
+	for id, peer := range files {
+		n, err := c.Vault.BlobSize(id)
 		if err != nil {
+			if catalog != nil {
+				catalog.UnknownSizes[peer] = true
+				continue
+			}
 			return b, summary, err
 		}
-		summary.Bytes += stat.Size()
+		member := entrySpan(n)
+		archiveBytes += member
+		summary.ConversationBytes[peer] += member
 		if retainRows {
 			b.Files = append(b.Files, id)
 		}
 	}
+	// A shared attachment contributes to the full size of each conversation when
+	// viewed on its own. The actual archive and its breakdown count it only once.
+	if catalog != nil {
+		for _, f := range catalog.Files {
+			if files[f.Blob] == f.Contact {
+				continue
+			}
+			n, err := c.Vault.BlobSize(f.Blob)
+			if err != nil {
+				catalog.UnknownSizes[f.Contact] = true
+				continue
+			}
+			summary.ConversationBytes[f.Contact] += entrySpan(n) + int64(len(f.Blob)+3)
+		}
+	}
 	sort.Strings(b.Files)
-	summary.Bytes += metadataBytes + 1024
+	summary.Bytes = vault.HeaderSize + vault.StreamSize(archiveBytes)
 	summary.Files = len(files)
 	return b, summary, nil
 }
 func (c *Chat) Estimate(s Selection) (Summary, error) {
-	_, summary, err := c.snapshot(s, false)
+	revision, err := c.checkBackupRevision(s.Revision)
+	if err != nil {
+		return Summary{}, err
+	}
+	_, summary, err := c.snapshot(s, false, nil)
+	summary.Revision = revision
 	return summary, err
 }
 
-type counter int64
+func (c *Chat) BackupCatalog(conversations []string) (BackupCatalog, error) {
+	catalog := BackupCatalog{UnknownSizes: map[string]bool{}}
+	_, summary, err := c.snapshot(Selection{All: conversations == nil, Conversations: conversations, Attachments: true, Drafts: true}, false, &catalog)
+	if err == nil {
+		catalog.Revision, err = c.checkBackupRevision(nil)
+	}
+	catalog.ConversationBytes = summary.ConversationBytes
+	return catalog, err
+}
 
-func (n *counter) Write(p []byte) (int, error) { *n += counter(len(p)); return len(p), nil }
+func (c *Chat) checkBackupRevision(expected *int64) (int64, error) {
+	rows, err := c.Vault.DB.Query("SELECT total_changes()")
+	if err != nil {
+		return 0, err
+	}
+	revision, err := strconv.ParseInt(string(rows[0][0]), 10, 64)
+	if err == nil && expected != nil && revision != *expected {
+		return 0, errors.New("vault contents changed. Review the backup again")
+	}
+	return revision, err
+}
 
 type progressWriter struct {
 	ctx      context.Context
@@ -267,7 +357,10 @@ func (c *Chat) Backup(ctx context.Context, password string, s Selection, out io.
 		return err
 	}
 	return c.Vault.DB.Transaction(func() error {
-		b, _, err := c.snapshot(s, true)
+		if _, err := c.checkBackupRevision(s.Revision); err != nil {
+			return err
+		}
+		b, _, err := c.snapshot(s, true, nil)
 		if err != nil {
 			return err
 		}
@@ -305,11 +398,11 @@ func (c *Chat) Backup(ctx context.Context, password string, s Selection, out io.
 			return err
 		}
 		for _, id := range b.Files {
-			var n counter
-			if err = c.Vault.ReadBlob(id, &progressWriter{ctx: ctx, dst: &n}); err != nil {
+			n, err := c.Vault.BlobSize(id)
+			if err != nil {
 				return err
 			}
-			if err = writeHeader(id, int64(n)); err != nil {
+			if err = writeHeader(id, n); err != nil {
 				return err
 			}
 			if err = c.Vault.ReadBlob(id, t); err != nil {
@@ -394,7 +487,6 @@ func Restore(ctx context.Context, path, password string, in io.Reader, progress 
 			if err != nil || size != h.Size {
 				return errors.New("incomplete backup attachment")
 			}
-			summary.Bytes += size
 		}
 		if _, err = t.Next(); err != io.EOF || stream.n != offset+1024 {
 			return errors.New("unexpected backup entry")
@@ -414,6 +506,12 @@ func Restore(ctx context.Context, path, password string, in io.Reader, progress 
 	summary.Messages = len(b.Messages)
 	summary.Drafts = len(b.Drafts)
 	summary.Files = len(b.Files)
+	for _, size := range sizes {
+		if size >= 0 {
+			summary.Attachments++
+		}
+	}
+	summary.Bytes = vault.HeaderSize + vault.StreamSize(stream.n)
 	return summary, nil
 }
 func restoreRows(v *vault.Vault, b backupData) error {
