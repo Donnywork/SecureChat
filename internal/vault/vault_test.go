@@ -76,3 +76,26 @@ func BenchmarkPasswordKey(b *testing.B) {
 		clear(passwordKey("benchmark password", salt))
 	}
 }
+
+func TestStreamSizeAtSegmentBoundaries(t *testing.T) {
+	v, err := Create(filepath.Join(t.TempDir(), "vault"), "test password", func(*Vault) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	first := streamSegment - streamHeader - streamTag
+	for _, n := range []int{0, 1, first - 1, first, first + 1, first + streamSegment - streamTag, 2 * streamSegment} {
+		id, _, err := v.PutBlob(bytes.NewReader(make([]byte, n)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := os.Stat(filepath.Join(v.Dir, "files", id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain, err := v.BlobSize(id)
+		if err != nil || plain != int64(n) || st.Size() != StreamSize(int64(n)) {
+			t.Fatalf("plaintext %d, encrypted %d, inferred %d: %v", n, st.Size(), plain, err)
+		}
+	}
+}

@@ -1,4 +1,4 @@
-async function desktopSmoke(identity) {
+async function desktopSmoke(identity, canChangeAppearance) {
   const { Call, Events } = await import("/wails/runtime.js");
   const api = new Proxy({}, {
     get: (_, method) => (...args) => Call.ByName(`main.Desktop.${method}`, ...args),
@@ -32,6 +32,23 @@ async function desktopSmoke(identity) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
+  async function selectOption(control, label) {
+    control.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true}));
+    const option = () => [...document.querySelectorAll('[role="listbox"] [role="option"]')].find(el => el.textContent === label);
+    await until(option, "themed option " + label);
+    option().click();
+    await until(() => control.textContent.includes(label) && control.getAttribute("aria-expanded") === "false", "selected " + label);
+  }
+
+  function nextWindow(action) {
+    return new Promise((resolve, reject) => {
+      const off = Events.On("smoke-window", ({data}) => {
+        off();
+        if (data === action + " ok") resolve(); else reject(Error(data));
+      });
+    });
+  }
+
   const edit = (value) => fill(editor(), value);
 
   try {
@@ -41,8 +58,29 @@ async function desktopSmoke(identity) {
     await until(() => has("Start a conversation"), "open vault");
     button("Profile menu").click();
     await until(() => button("My identity"), "profile menu");
+    button("Settings").click();
+    await until(() => document.querySelector('[role="combobox"]')?.textContent === "Follow system", "default system appearance");
+    const system = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    const opposite = system === "dark" ? "Light" : "Dark";
+    const mode = () => document.querySelector(".app").dataset.theme;
+    if (mode() !== system) throw Error("Unlocked appearance differs from the system");
+    const appearance = document.querySelector('[role="combobox"]');
+    if (canChangeAppearance) {
+      Events.Emit("smoke-appearance", opposite.toLowerCase());
+      await until(() => mode() === opposite.toLowerCase(), "live system appearance change while unlocked");
+      Events.Emit("smoke-appearance", system);
+      await until(() => mode() === system, "original system appearance");
+    }
+    await selectOption(appearance, opposite);
+    await until(() => mode() === opposite.toLowerCase() && !document.querySelector(".operation-status"), "explicit appearance");
+    await selectOption(appearance, "Follow system");
+    await until(() => mode() === system && !document.querySelector(".operation-status"), "following system again");
+    button("Close", appearance.closest('[role="dialog"]')).click();
+    button("Profile menu").click();
+    await until(() => button("My identity"), "profile menu after settings");
     button("My identity").click();
     await until(() => button("Browse…"), "identity folder picker");
+    await selectOption(document.querySelector('[role="combobox"][aria-label="Save location"]'), "Downloads (home folder)");
     button("Browse…").click();
     await until(() => has("No folder selected"), "cancelled folder choice");
     button("Browse…").click();
@@ -135,10 +173,32 @@ async function desktopSmoke(identity) {
     button("Close", document.querySelector(".export-list").closest('[role="dialog"]')).click();
     await until(() => !document.querySelector(".export-list"), "closed export dialog");
 
+    button("Attach files…").click();
+    await until(() => has("diagram.png") && !document.querySelector(".operation-status"), "draft image for backup");
     button("Profile menu").click();
     await until(() => button("Backup"), "backup menu");
     button("Backup").click();
     await until(() => has("Save location") && button("Choose location…"), "backup location before review");
+    const total = () => document.querySelector(".backup-total output").textContent;
+    const fileRows = () => [...document.querySelectorAll(".backup-file")];
+    const ready = () => button("Review selection")?.matches(":enabled");
+    await until(() => ready() && fileRows().length === 3 && total().includes("bytes"), "backup picker and archive bytes");
+    const fullSize = total();
+    const peerRow = document.querySelector(".backup-group .backup-row");
+    if (!peerRow.innerText.includes("Smoke peer") || !peerRow.querySelector("small").title.includes("bytes")) throw Error("Missing per-conversation estimate");
+    peerRow.querySelector("input").click();
+    await until(() => ready() && total() !== fullSize && !fileRows().length, "deselected conversation");
+    peerRow.querySelector("input").click();
+    await until(() => ready() && total() === fullSize && fileRows()[0]?.innerText.includes("diagram.png"), "largest attachment first");
+    await selectOption(document.querySelector('.backup-file-tools [role="combobox"]'), "Smallest first");
+    if (!fileRows()[0].innerText.includes("first.pqmsg")) throw Error("Incorrect attachment order");
+    button("Preview diagram.png").click();
+    await until(() => document.querySelector(".backup-preview img"), "draft thumbnail");
+    const thumbnail = document.querySelector(".backup-preview img");
+    await thumbnail.decode();
+    if (!thumbnail.naturalWidth || thumbnail.naturalWidth > 240) throw Error("Unexpected thumbnail dimensions");
+    fileRows()[0].querySelector("input").click();
+    await until(() => ready() && total() !== fullSize && has("2 attachments"), "partial selection estimate");
     button("Choose location…").click();
     await until(() => button("Choose location…")?.matches(":disabled"), "backup location dialog in progress");
     await until(() => button("Choose location…")?.matches(":enabled"), "cancelled backup location");
@@ -147,10 +207,29 @@ async function desktopSmoke(identity) {
     button("Review selection").click();
     await until(() => !document.querySelector(".operation-status") && (button("Save encrypted backup") || document.querySelector(".MuiAlert-standardError")), "finished backup review");
     if (!button("Save encrypted backup")?.disabled) throw Error(`Backup review did not require a password: ${document.querySelector(".MuiAlert-standardError")?.innerText || "no error shown"}`);
+    const detail = document.querySelector(".backup-review-peer");
+    detail.querySelector("summary").click();
+    if (detail.innerText.includes("first.pqmsg") || !detail.innerText.includes("second.pqmsg") || !detail.innerText.includes("diagram.png")) throw Error("Review differs from selection");
     fill(document.querySelector('.backup-review input[type="password"]'), "smoke password");
     await until(() => button("Save encrypted backup")?.matches(":enabled"), "enabled backup save");
     button("Save encrypted backup").click();
     await until(() => has("Backup saved to") && has("smoke.pqbackup"), "saved backup path");
+    await until(() => button("Restore a backup")?.matches(":enabled"), "restore action after saving");
+    button("Restore a backup").click();
+    const newName = () => document.querySelector('input[name="restore-profile"]');
+    await until(newName, "restore profile field");
+    fill(newName(), "smoke-recovered");
+    await until(() => button("Continue to restore")?.matches(":enabled"), "restore launcher");
+    const restored = nextWindow("restore");
+    button("Continue to restore").click();
+    await restored;
+    await api.Lock();
+    await until(() => button("Restore a backup") && button("Open another vault…"), "vault actions on lock screen");
+    const opened = nextWindow("open");
+    button("Open another vault…").click();
+    await opened;
+    if ((await api.State()).phase !== "locked") throw Error("Opening another vault unlocked the original");
+    await api.Open("", "smoke password", "", false);
     Events.Emit("smoke-result", "ok");
   } catch (err) {
     Events.Emit("smoke-result", String(err));

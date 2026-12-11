@@ -131,8 +131,43 @@ func (v *Vault) PrivateKeys(data []byte, encrypt bool) ([]byte, error) {
 	return a.Open(nil, nil, data, nil)
 }
 
+const (
+	streamSegment = 1 << 20
+	streamKeySize = 32
+	streamHeader  = 1 + streamKeySize + subtle.AESGCMHKDFNoncePrefixSizeInBytes
+	streamTag     = subtle.AESGCMHKDFTagSizeInBytes
+)
+
+// StreamSize includes the Tink header and one authentication tag per segment.
+func StreamSize(plaintext int64) int64 {
+	payload := plaintext + streamHeader
+	segments := (payload + streamSegment - streamTag - 1) / (streamSegment - streamTag)
+	return payload + segments*streamTag
+}
+
+// BlobSize reads only the stored length. Backup review never decrypts file contents for sizing.
+func (v *Vault) BlobSize(id string) (int64, error) {
+	if !ValidID(id) {
+		return 0, errors.New("invalid file identifier")
+	}
+	info, err := os.Lstat(filepath.Join(v.Dir, "files", id))
+	if err != nil {
+		return 0, err
+	}
+	n := info.Size()
+	if !info.Mode().IsRegular() || n < StreamSize(0) || n > StreamSize(MaxAttachment+(8<<20)) {
+		return 0, errors.New("invalid stored file size")
+	}
+	segments := (n + streamSegment - 1) / streamSegment
+	plain := n - streamHeader - segments*streamTag
+	if StreamSize(plain) != n {
+		return 0, errors.New("invalid stored file segment")
+	}
+	return plain, nil
+}
+
 func Stream(key []byte) (*subtle.AESGCMHKDF, error) {
-	return subtle.NewAESGCMHKDF(key, "SHA256", 32, 1<<20, 0)
+	return subtle.NewAESGCMHKDF(key, "SHA256", streamKeySize, streamSegment, 0)
 }
 func (v *Vault) blobCipher() (*subtle.AESGCMHKDF, error) {
 	if len(v.master) != 32 {

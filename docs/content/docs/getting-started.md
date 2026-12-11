@@ -26,6 +26,10 @@ Start-Process -FilePath $app -ArgumentList '--profile','bob'
 
 Check the profile name in each window title. Enter Alice or Bob as the display name, choose a different master password of at least 10 characters for each, then click **Create encrypted vault**. Save both passwords. On two devices, each person can simply launch the app and create their own vault.
 
+To open an existing vault, choose **Open another vault…** on the lock or setup screen. Select the file named `bootstrap` inside its vault folder, then enter that vault’s master password in the new window. Keep `bootstrap`, `history`, and `files/` together when moving a vault.
+
+New vaults follow your system appearance. Choose **Settings → Appearance** to select **Light**, **Dark**, or **Follow system**.
+
 ## Exchange identities
 
 1. Click your name at the bottom of the sidebar and open **My identity**. Choose **Browse…** and **Save identity file**. Give the public `.pqidentity` file to the other person.

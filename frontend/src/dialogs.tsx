@@ -1,20 +1,6 @@
-import { useRef, useState } from "react";
-import {
-  Button,
-  Checkbox,
-  FormControlLabel,
-  Tab,
-  Tabs,
-  TextField,
-} from "@mui/material";
-import {
-  api,
-  size,
-  type Contact,
-  type Summary,
-  type Selection,
-  type View,
-} from "./api";
+import { useState } from "react";
+import { Button, MenuItem, Tab, Tabs, TextField } from "@mui/material";
+import { api, size, type Contact, type Summary, type View } from "./api";
 
 export function Fingerprints({ c }: { c: Contact }) {
   return (
@@ -26,7 +12,10 @@ export function Fingerprints({ c }: { c: Contact }) {
     </dl>
   );
 }
-type Run = (fn: () => Promise<unknown>, cancellable?: boolean) => Promise<void>;
+export type Run = (
+  fn: () => Promise<unknown>,
+  cancellable?: boolean,
+) => Promise<void>;
 
 export function ImportPanel({
   run,
@@ -127,166 +116,10 @@ export function SummaryLine({ s }: { s: Summary }) {
   return (
     <p className="notice">
       <b>{s.name}</b> · {s.contacts} contacts · {s.messages} messages ·{" "}
-      {s.drafts} drafts · {s.files} files · {size(s.bytes)}
+      {s.drafts} drafts · {s.attachments} attachments · {size(s.bytes)}
     </p>
   );
 }
-export function Backup({
-  v,
-  run,
-  busy,
-  contactLabel,
-}: {
-  v: View;
-  run: Run;
-  busy: boolean;
-  contactLabel: (c: Contact) => string;
-}) {
-  const [s, set] = useState<Selection>({
-    contacts: true,
-    all: true,
-    attachments: true,
-    drafts: true,
-    settings: true,
-    conversations: [],
-  });
-  const [review, show] = useState<{ selection: Selection; summary: Summary }>();
-  const revision = useRef(0);
-  const [pass, password] = useState("");
-  const [destination, setDestination] = useState("");
-  const [savedPath, setSavedPath] = useState("");
-  const change = (next: Selection) => {
-    revision.current++;
-    show(undefined);
-    set(next);
-  };
-  return (
-    <section>
-      <p>
-        Your identity and private keys are included. Each selected conversation
-        includes its contact and historical keys. Drafts and attachments follow
-        the conversation selection.
-      </p>
-      <fieldset disabled={busy} className="backup-options">
-        <legend>Include in backup</legend>
-        <div className="checks">
-          {(
-            ["contacts", "all", "attachments", "drafts", "settings"] as const
-          ).map((k) => (
-            <FormControlLabel
-              key={k}
-              control={
-                <Checkbox
-                  checked={s[k]}
-                  onChange={(e) => change({ ...s, [k]: e.target.checked })}
-                />
-              }
-              label={
-                k === "all"
-                  ? "All conversations"
-                  : k[0].toUpperCase() + k.slice(1)
-              }
-            />
-          ))}
-        </div>
-        {!s.all &&
-          v.contacts.map((c) => (
-            <FormControlLabel
-              key={c.id}
-              label={contactLabel(c)}
-              control={
-                <Checkbox
-                  checked={s.conversations.includes(c.id)}
-                  onChange={(e) =>
-                    change({
-                      ...s,
-                      conversations: e.target.checked
-                        ? [...s.conversations, c.id]
-                        : s.conversations.filter((x) => x !== c.id),
-                    })
-                  }
-                />
-              }
-            />
-          ))}
-      </fieldset>
-      {!s.attachments && (
-        <p>
-          Omitted attachments and their complete message envelopes cannot be
-          exported from this backup.
-        </p>
-      )}
-      <fieldset className="destination" disabled={busy}>
-        <legend>Save location</legend>
-        <div className="folder-controls">
-          <span className="backup-path">
-            {destination || "Choose where to save the .pqbackup file."}
-          </span>
-          <Button
-            variant="outlined"
-            onClick={() =>
-              run(async () => {
-                setDestination(await api.ChooseBackupDestination());
-                setSavedPath("");
-              })
-            }
-          >
-            {destination ? "Change location…" : "Choose location…"}
-          </Button>
-        </div>
-      </fieldset>
-      <Button
-        disabled={busy}
-        onClick={() =>
-          run(async () => {
-            const requested = revision.current;
-            const summary = await api.Estimate(s);
-            if (requested === revision.current) show({ selection: s, summary });
-          })
-        }
-      >
-        Review selection
-      </Button>
-      {review && (
-        <div className="backup-review">
-          <SummaryLine s={review.summary} />
-          <TextField
-            fullWidth
-            type="password"
-            label="Current master password"
-            autoComplete="off"
-            value={pass}
-            onChange={(e) => password(e.target.value)}
-          />
-          <Button
-            variant="contained"
-            disabled={busy || !pass || !destination}
-            onClick={() =>
-              run(async () => {
-                try {
-                  await api.Backup(pass, review.selection, destination);
-                  setSavedPath(destination);
-                  setDestination("");
-                } finally {
-                  password("");
-                }
-              }, true)
-            }
-          >
-            Save encrypted backup
-          </Button>
-        </div>
-      )}
-      {savedPath && (
-        <p className="notice backup-path" role="status">
-          Backup saved to {savedPath}
-        </p>
-      )}
-      <RestoreHelp />
-    </section>
-  );
-}
-
 export function Settings({ v, run }: { v: View; run: Run }) {
   const [mins, set] = useState(String(v.minutes)),
     [saved, setSaved] = useState("");
@@ -296,19 +129,17 @@ export function Settings({ v, run }: { v: View; run: Run }) {
     [confirm, setConfirm] = useState("");
   return (
     <section>
-      <FormControlLabel
-        control={
-          <Checkbox
-            checked={v.theme === "dark"}
-            onChange={() =>
-              run(() =>
-                api.Settings(v.minutes, v.theme === "dark" ? "light" : "dark"),
-              )
-            }
-          />
-        }
-        label="Dark theme"
-      />
+      <TextField
+        select
+        fullWidth
+        label="Appearance"
+        value={v.theme}
+        onChange={(e) => run(() => api.Settings(v.minutes, e.target.value))}
+      >
+        <MenuItem value="system">Follow system</MenuItem>
+        <MenuItem value="light">Light</MenuItem>
+        <MenuItem value="dark">Dark</MenuItem>
+      </TextField>
       <div className="row">
         <TextField
           type="number"
@@ -380,24 +211,60 @@ export function Settings({ v, run }: { v: View; run: Run }) {
   );
 }
 
-function RestoreHelp() {
-  return (
-    <details className="verify-identity">
-      <summary>Restore into a fresh profile</summary>
-      <p>
-        Launch this app again with <code>--profile recovered</code> using an
-        unused profile name. Choose <b>Restore a backup</b> on the setup screen.
-        Use the backup password to unlock the restored vault.
-      </p>
-    </details>
+export function RestoreProfile({ run, busy }: { run: Run; busy: boolean }) {
+  const [choosing, choose] = useState(false);
+  const [profile, setProfile] = useState("");
+  const [opened, setOpened] = useState("");
+  return choosing ? (
+    <form
+      className="fields"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void run(async () => {
+          await api.StartRestore(profile);
+          setOpened(profile);
+          choose(false);
+          setProfile("");
+        });
+      }}
+    >
+      <TextField
+        autoFocus
+        required
+        name="restore-profile"
+        label="New profile name"
+        value={profile}
+        helperText="Choose an unused name for the restored vault. It opens in its own window."
+        onChange={(e) => setProfile(e.target.value)}
+      />
+      <Button type="submit" variant="outlined" disabled={busy || !profile}>
+        Continue to restore
+      </Button>
+      <Button disabled={busy} onClick={() => choose(false)}>
+        Cancel
+      </Button>
+    </form>
+  ) : (
+    <>
+      <Button
+        disabled={busy}
+        onClick={() => {
+          setOpened("");
+          choose(true);
+        }}
+      >
+        Restore a backup
+      </Button>
+      {opened && <p role="status">Continue in the {opened} window.</p>}
+    </>
   );
 }
 
-export function Gate({ v, run }: { v: View; run: Run }) {
+export function Gate({ v, run, busy }: { v: View; run: Run; busy: boolean }) {
   const [name, setName] = useState(""),
     [pass, setPass] = useState(""),
     [confirm, setConfirm] = useState(""),
-    [restore, setRestore] = useState(false),
+    [restore, setRestore] = useState(!!v.startRestore),
     [review, setReview] = useState<Summary>();
   const create = v.phase === "new";
   return (
@@ -508,7 +375,12 @@ export function Gate({ v, run }: { v: View; run: Run }) {
             {restore ? "Back to setup" : "Restore a backup"}
           </Button>
         )}
-        {!create && <RestoreHelp />}
+        {!create && <RestoreProfile run={run} busy={busy} />}
+        {!restore && (
+          <Button disabled={busy} onClick={() => run(() => api.ChooseVault())}>
+            Open another vault…
+          </Button>
+        )}
       </div>
     </main>
   );

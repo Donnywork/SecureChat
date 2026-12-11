@@ -6,14 +6,18 @@ weight: 30
 
 ## 保存备份
 
-点击侧边栏底部自己的名字，打开 **Backup**。勾选要保留的对话、联系人、附件、草稿和设置。在 **Save location** 中点击 **Choose location…**，将文件保存到保险库目录以外的位置。点击 **Review selection** 核对数量，输入当前主密码，最后点击 **Save encrypted backup**。面板会显示完整保存路径。
+点击侧边栏底部自己的名字，打开 **Backup**。默认选中所有对话和可用附件。
 
-`.pqbackup` 包含自己的身份私钥。请把备份存放在设备丢失后仍能取回的地方。选中的对话会带上所需的联系人密钥。恢复时，被排除的附件会显示 **Omitted from backup**。
+1. 勾选要保留的对话。每位联系人旁边会显示该对话的估算大小。顶部以字节显示加密备份文件的预计总大小，其中包括身份、联系人记录、设置以及归档开销。
+2. 在 **Attachments** 中按文件大小降序或升序排列，逐一勾选附件。支持预览的 JPEG 和 PNG 图片（最大 4 MiB、四百万像素）可点击 **Preview** 查看本地缩略图。取消草稿选项后，列表会移除仅属于草稿的附件。
+3. 选择保险库目录以外的保存位置，点击 **Review selection**。展开对话核对文件，输入当前主密码，点击 **Save encrypted backup**。面板会显示保存路径。
+
+`.pqbackup` 包含自己的身份私钥。每次导出都会生成随机密钥，用 AES-256-GCM 和 HKDF-SHA-256 对备份内容进行流式加密。应用使用 Argon2id 从导出时的主密码派生密钥，再用它加密备份密钥（64 MiB 内存、三轮、并行度四）。请把备份存放在设备丢失后仍能取回的地方。选中的对话会带上所需的联系人密钥。恢复时，被排除的附件会显示 **Omitted from backup**。如果排除了已发送消息的任何附件，也会一并排除含有该附件的完整加密消息包。
 
 ## 在新配置中恢复
 
-1. 按[双窗口示例](getting-started.md)启动一个从未使用过的配置名，例如 `bob-restore`。
-2. 在 **Create your vault** 页面选择 **Restore a backup**，输入**导出这份备份时使用的密码**，点击 **Select backup and review**。选中 `.pqbackup`，核对摘要。
+1. 在 **Backup** 面板或锁定页面选择 **Restore a backup**。输入未使用的配置名（如 `bob-restore`），点击 **Continue to restore** 打开新窗口。首次启动时，可在 **Create your vault** 页面选择 **Restore a backup**，直接恢复到当前空配置。
+2. 输入**导出这份备份时使用的密码**，点击 **Select backup and review**。选中 `.pqbackup`，核对摘要。
 3. 点击 **Restore into a new vault**，用备份密码解锁，核对指纹、历史记录和附件。恢复后的副本拥有相同身份，各副本的后续操作互相独立，请选用其中一个继续聊天。
 
 ## 忘记密码或想重新开始

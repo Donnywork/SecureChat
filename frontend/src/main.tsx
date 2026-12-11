@@ -29,7 +29,8 @@ import {
 } from "lucide-react";
 import "./style.css";
 import { api, size, type Contact, type View } from "./api";
-import { Backup, Fingerprints, Gate, ImportPanel, Settings } from "./dialogs";
+import { Backup } from "./backup";
+import { Fingerprints, Gate, ImportPanel, Settings } from "./dialogs";
 import { IdentityPanel } from "./identity";
 import { MessageExport } from "./message-export";
 
@@ -206,7 +207,9 @@ function App() {
     }
   }, [v]);
   const prefersDark = useMediaQuery("(prefers-color-scheme: dark)");
-  const mode = v?.phase === "open" ? v.theme : prefersDark ? "dark" : "light";
+  const preference = v?.phase === "open" ? v.theme : "system";
+  const mode =
+    preference === "system" ? (prefersDark ? "dark" : "light") : preference;
   const theme = useMemo(
     () =>
       createTheme({
@@ -335,12 +338,12 @@ function App() {
   );
   return (
     <ThemeProvider theme={theme}>
-      <CssBaseline />
+      <CssBaseline enableColorScheme />
       <div className="app" data-theme={theme.palette.mode}>
         {!v ? (
           <main className="gate">Opening vault…</main>
         ) : v.phase !== "open" ? (
-          <Gate key={v.phase} v={v} run={run} />
+          <Gate key={v.phase} v={v} run={run} busy={busy} />
         ) : (
           <>
             <Sidebar
@@ -676,7 +679,7 @@ function App() {
               open={!!panel}
               onClose={busy ? undefined : close}
               fullWidth
-              maxWidth="sm"
+              maxWidth={panel === "Backup" ? "md" : "sm"}
               aria-labelledby="panel-title"
             >
               <DialogTitle id="panel-title">{panel}</DialogTitle>

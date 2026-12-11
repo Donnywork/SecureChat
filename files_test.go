@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"image"
 	"image/png"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -271,5 +273,57 @@ func TestSaveDialogCanOutliveSession(t *testing.T) {
 	}
 	if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("stale dialog published a backup", err)
+	}
+}
+
+func TestBackupThumbnailUsesCatalogAndExpiresOnLock(t *testing.T) {
+	d := &Desktop{path: filepath.Join(t.TempDir(), "vault"), emit: func(string, ...any) bool { return true }}
+	peer := &Desktop{path: filepath.Join(t.TempDir(), "vault")}
+	for _, user := range []*Desktop{d, peer} {
+		if err := user.Open("User", "test password", "test password", true); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(user.closeSession)
+	}
+	if err := d.session.Accept(peer.session.Bundle); err != nil {
+		t.Fatal(err)
+	}
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 320, 80))); err != nil {
+		t.Fatal(err)
+	}
+	peerID := peer.session.Self.ID
+	if err := d.session.Attach(peerID, "photo.png", &picture, int64(picture.Len())); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := d.BackupCatalog(nil)
+	if err != nil || len(catalog.Files) != 1 {
+		t.Fatal(catalog, err)
+	}
+	id := catalog.Files[0].Blob
+	uri, err := d.BackupThumbnail(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(uri, "data:image/jpeg;base64,"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, typ, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || typ != "jpeg" || cfg.Width != 240 || cfg.Height != 60 {
+		t.Fatal("unexpected thumbnail", cfg, typ, err)
+	}
+	if _, err := d.BackupThumbnail(vault.RandomID()); err == nil {
+		t.Fatal("previewed an unlisted blob")
+	}
+	d.Lock()
+	if _, err := d.BackupThumbnail(id); !errors.Is(err, errLocked) {
+		t.Fatal("thumbnail after locking", err)
+	}
+	if err := d.Open("", "test password", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.BackupThumbnail(id); err == nil {
+		t.Fatal("thumbnail catalog survived lock")
 	}
 }

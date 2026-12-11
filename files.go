@@ -24,7 +24,7 @@ var errCancel = errors.New("cancelled")
 
 const maxArmor = 16 << 20
 
-// Called inside with. A native dialog can outlive its session or conversation.
+// Called with d.mu held. A native dialog can outlive its session or conversation.
 func (d *Desktop) pickUnlocked(pick func() (string, error)) (path string, err error) {
 	session, active := d.session, d.active
 	d.mu.Unlock()
@@ -62,7 +62,7 @@ func exportDirectory(dataRoot, path string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if os.SameFile(root, info) {
+		if os.SameFile(root, info) || vault.HasHeader(current) {
 			return "", errors.New("choose a destination outside the vault profile")
 		}
 		if current == filepath.Dir(current) {
@@ -283,7 +283,7 @@ func (d *Desktop) importPath(c *chat.Chat, path string) (string, error) {
 	}
 	armor := bytes.HasPrefix(prefix, []byte("-----BEGIN PQ "))
 	if ext == ".pqbackup" || bytes.HasPrefix(prefix, []byte(vault.BackupMagic)) {
-		return "", errors.New("restore a backup from the first-launch screen")
+		return "", errors.New("choose Restore a backup in Backup or on the lock screen")
 	}
 	if !pq.HasExchangePrefix(prefix) && !armor && ext != ".pqmsg" && ext != ".pqidentity" {
 		if d.active == "" {
@@ -454,27 +454,70 @@ func (d *Desktop) Preview(blob string) (string, error) {
 		if err != nil {
 			return err
 		}
-		if f.Size > 4<<20 {
-			return errors.New("preview limited to 4 MiB")
-		}
-		var b bytes.Buffer
-		if err = c.Vault.ReadBlob(blob, &b); err != nil {
-			return err
-		}
-		config, _, err := image.DecodeConfig(bytes.NewReader(b.Bytes()))
-		if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 4_000_000 {
-			return errors.New("preview supports small JPEG and PNG images")
-		}
-		img, _, err := image.Decode(&b)
-		if err != nil {
-			return err
-		}
-		b.Reset()
-		if err = jpeg.Encode(&b, img, &jpeg.Options{Quality: 70}); err != nil {
-			return err
-		}
-		uri = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(b.Bytes())
-		return nil
+		uri, err = attachmentImage(c.Vault, f, false)
+		return err
 	})
 	return uri, err
+}
+
+func (d *Desktop) BackupThumbnail(blob string) (string, error) {
+	var uri string
+	err := d.with(func(c *chat.Chat) error {
+		f, ok := d.backupImages[blob]
+		if !ok {
+			return errors.New("attachment is unavailable for backup preview")
+		}
+		var err error
+		uri, err = attachmentImage(c.Vault, f, true)
+		return err
+	})
+	return uri, err
+}
+
+const maxPreviewBytes = 4 << 20
+
+type previewWriter struct{ dst *bytes.Buffer }
+
+func (w previewWriter) Write(chunk []byte) (int, error) {
+	if len(chunk) > maxPreviewBytes-w.dst.Len() {
+		return 0, errors.New("preview limited to 4 MiB")
+	}
+	return w.dst.Write(chunk)
+}
+
+func attachmentImage(v *vault.Vault, f chat.Attachment, thumbnail bool) (string, error) {
+	n, err := v.BlobSize(f.Blob)
+	if err != nil {
+		return "", err
+	}
+	if n != f.Size || n > maxPreviewBytes {
+		return "", errors.New("preview supports images up to 4 MiB")
+	}
+	var b bytes.Buffer
+	if err := v.ReadBlob(f.Blob, previewWriter{&b}); err != nil {
+		return "", err
+	}
+	config, _, err := image.DecodeConfig(bytes.NewReader(b.Bytes()))
+	if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 4_000_000 {
+		return "", errors.New("preview supports small JPEG and PNG images")
+	}
+	img, _, err := image.Decode(&b)
+	if err != nil {
+		return "", err
+	}
+	if longest := max(config.Width, config.Height); thumbnail && longest > 240 {
+		w, h := max(1, config.Width*240/longest), max(1, config.Height*240/longest)
+		small := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := range h {
+			for x := range w {
+				small.Set(x, y, img.At(x*config.Width/w, y*config.Height/h))
+			}
+		}
+		img = small
+	}
+	b.Reset()
+	if err := jpeg.Encode(&b, img, &jpeg.Options{Quality: 70}); err != nil {
+		return "", err
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(b.Bytes()), nil
 }
