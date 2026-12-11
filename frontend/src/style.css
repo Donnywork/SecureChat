@@ -172,11 +172,12 @@ nav button:hover,
 nav button[aria-current="page"] {
   background: var(--line);
 }
-.profile-action {
+.profile-footer {
   border-top: 1px solid var(--line);
-  border-radius: 0;
+  padding-top: 6px;
+}
+.profile-action {
   gap: 9px;
-  padding-block: 13px 2px;
 }
 .profile-initial {
   width: 28px;
@@ -184,7 +185,8 @@ nav button[aria-current="page"] {
   display: grid;
   place-items: center;
   flex: none;
-  background: var(--line);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 50%;
   font-weight: 650;
 }

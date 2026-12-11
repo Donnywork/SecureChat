@@ -149,19 +149,21 @@ export function Sidebar({
           </p>
         )}
       </nav>
-      <button
-        className="profile-action"
-        aria-label="Profile menu"
-        aria-haspopup="menu"
-        aria-expanded={!!anchor}
-        onClick={(e) => setAnchor(e.currentTarget)}
-      >
-        <span className="profile-initial" aria-hidden="true">
-          {Array.from(self.name)[0]}
-        </span>
-        <span className="profile-name">{self.name}</span>
-        <ChevronUp size={16} />
-      </button>
+      <footer className="profile-footer">
+        <button
+          className="profile-action"
+          aria-label="Profile menu"
+          aria-haspopup="menu"
+          aria-expanded={!!anchor}
+          onClick={(e) => setAnchor(e.currentTarget)}
+        >
+          <span className="profile-initial" aria-hidden="true">
+            {Array.from(self.name)[0]}
+          </span>
+          <span className="profile-name">{self.name}</span>
+          <ChevronUp size={16} />
+        </button>
+      </footer>
       <Menu
         anchorEl={anchor}
         open={!!anchor}
