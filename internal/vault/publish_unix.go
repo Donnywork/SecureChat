@@ -3,6 +3,7 @@
 package vault
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -39,5 +40,8 @@ func publish(from, to string, replaceFile bool) error {
 	if err := os.Rename(from, to); err != nil {
 		return err
 	}
-	return syncDirectory(filepath.Dir(to))
+	if err := syncDirectory(filepath.Dir(to)); err != nil {
+		return fmt.Errorf("%w: %w", ErrPublishedUnsynced, err)
+	}
+	return nil
 }

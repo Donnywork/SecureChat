@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, MenuItem, TextField } from "@mui/material";
+import { Alert, Button, MenuItem, TextField } from "@mui/material";
 import {
   api,
   size,
@@ -95,11 +95,13 @@ function AllCheckbox({
 
 export function Backup({
   v,
+  draftError,
   run,
   busy,
   contactLabel,
 }: {
   v: View;
+  draftError: string;
   run: Run;
   busy: boolean;
   contactLabel: (c: Contact) => string;
@@ -121,6 +123,7 @@ export function Backup({
     message: string;
   }>();
   const [review, setReview] = useState<Estimate>();
+  const [acceptedOmissions, acceptOmissions] = useState<Summary>();
   const [pass, setPass] = useState("");
   const [destination, setDestination] = useState("");
   const [saved, setSaved] = useState("");
@@ -143,12 +146,14 @@ export function Backup({
   }, [scope, reload, v.backupRevision]);
 
   const names = new Map(v.contacts.map((c) => [c.id, contactLabel(c)]));
+  const chosenPeers = useMemo(() => new Set(peers), [peers]);
+  const includesActiveDraft = drafts && chosenPeers.has(v.active);
+  const draftBlocked = includesActiveDraft && !!draftError;
   const available = useMemo(() => {
-    const included = new Set(peers);
     return (catalog?.files ?? []).filter(
-      (f) => included.has(f.contact) && (drafts || !f.draft),
+      (f) => chosenPeers.has(f.contact) && (drafts || !f.draft),
     );
-  }, [catalog, peers, drafts]);
+  }, [catalog, chosenPeers, drafts]);
   const picked = useMemo(
     () => available.filter((f) => !omitted.has(fileKey(f))),
     [available, omitted],
@@ -163,8 +168,11 @@ export function Backup({
       conversations: peers,
       attachments: true,
       pickedFiles: picked.map(({ contact, blob }) => ({ contact, blob })),
+      omitEnvelopes: (catalog?.missingEnvelopes ?? []).filter((f) =>
+        chosenPeers.has(f.contact),
+      ),
     }),
-    [catalog, contacts, drafts, settings, peers, picked],
+    [catalog, contacts, drafts, settings, peers, picked, chosenPeers],
   );
   useEffect(() => {
     if (!catalog) return;
@@ -207,13 +215,14 @@ export function Backup({
       }
       return next;
     });
-  const chosenPeers = new Set(peers);
   const summary =
     estimate?.selection === selection ? estimate.summary : undefined;
   const reviewing =
     review?.selection === selection && v.backupReviewed
       ? review.summary
       : undefined;
+  const needsConsent =
+    !!reviewing?.missingExports?.length && acceptedOmissions !== reviewing;
   useEffect(() => {
     if (!reviewing) setPass("");
   }, [reviewing]);
@@ -245,6 +254,13 @@ export function Backup({
           {peers.length} conversations · {picked.length} attachments
         </small>
       </div>
+      {draftBlocked && (
+        <Alert severity="error">
+          The current draft has an unsaved edit ({draftError}). Correct or
+          discard the edit, or exclude drafts or this conversation from the
+          backup.
+        </Alert>
+      )}
       {catalogError && (
         <div role="alert">
           {catalogError}{" "}
@@ -412,6 +428,32 @@ export function Backup({
       ) : (
         <div className="backup-review">
           <h3>Review selection</h3>
+          {!!reviewing.missingExports?.length && (
+            <Alert severity="warning">
+              These outgoing messages are missing their encrypted export files.
+              You can read them after restoring, but you cannot export them
+              again.
+              <ul>
+                {reviewing.missingExports.map((m, index) => (
+                  <li key={index}>
+                    {names.get(m.contact)} ·{" "}
+                    {new Date(m.created).toLocaleString()}
+                  </li>
+                ))}
+              </ul>
+              <label className="backup-all">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={!needsConsent}
+                  onChange={(e) =>
+                    acceptOmissions(e.target.checked ? reviewing : undefined)
+                  }
+                />
+                Keep the messages without their export files
+              </label>
+            </Alert>
+          )}
           <p>
             {reviewing.messages} messages · {reviewing.drafts} drafts ·{" "}
             {reviewing.contacts} contacts ·{" "}
@@ -477,9 +519,12 @@ export function Backup({
           />
           <Button
             variant="contained"
-            disabled={busy || !pass || !destination}
+            disabled={
+              busy || draftBlocked || needsConsent || !pass || !destination
+            }
             onClick={() =>
-              run(async () => {
+              run(async (saveError) => {
+                if (includesActiveDraft && saveError) return;
                 try {
                   await api.Backup(
                     pass,
@@ -507,9 +552,10 @@ export function Backup({
       ) : (
         <Button
           variant="contained"
-          disabled={busy || !summary}
+          disabled={busy || draftBlocked || !summary}
           onClick={() =>
-            run(async () => {
+            run(async (saveError) => {
+              if (includesActiveDraft && saveError) return;
               const current = await api.ReviewBackup(selection).catch((err) => {
                 if (String(err).includes("vault contents changed"))
                   setReload((n) => n + 1);

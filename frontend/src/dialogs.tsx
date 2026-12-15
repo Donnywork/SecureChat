@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, MenuItem, Tab, Tabs, TextField } from "@mui/material";
+import { Alert, Button, MenuItem, Tab, Tabs, TextField } from "@mui/material";
 import {
   api,
   size,
@@ -131,6 +131,7 @@ export function SummaryLine({ s }: { s: Summary }) {
 export function Settings({ v, run }: { v: View; run: Run }) {
   const [mins, set] = useState(String(v.minutes)),
     [saved, setSaved] = useState("");
+  const [passwordWarning, setPasswordWarning] = useState("");
   const validMinutes = /^\d+$/.test(mins) && Number(mins) <= 240;
   const [old, setOld] = useState(""),
     [next, setNext] = useState(""),
@@ -179,11 +180,14 @@ export function Settings({ v, run }: { v: View; run: Run }) {
         onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
-            await api.Password(old, next, confirm);
+            setSaved("");
+            setPasswordWarning("");
+            const warning = await api.Password(old, next, confirm);
             setOld("");
             setNext("");
             setConfirm("");
-            setSaved("Master password changed.");
+            setPasswordWarning(warning);
+            if (!warning) setSaved("Master password changed.");
           });
         }}
       >
@@ -214,6 +218,7 @@ export function Settings({ v, run }: { v: View; run: Run }) {
           Change password
         </Button>
       </form>
+      {passwordWarning && <Alert severity="warning">{passwordWarning}</Alert>}
       <p role="status">{saved}</p>
     </section>
   );

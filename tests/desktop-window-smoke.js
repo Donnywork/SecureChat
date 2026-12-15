@@ -33,6 +33,11 @@ async function desktopWindowSmoke(action) {
       await Call.ByName("main.Desktop.Select", state.contacts[0].id);
       const restored = await Call.ByName("main.Desktop.State");
       const files = restored.messages[0].files;
+      if (!restored.messages[2].missingEnvelope || restored.messages[2].text !== "keep for later" || restored.messages[1].missingEnvelope) throw Error("Restore lost text or marked the wrong message unavailable");
+      await Events.Emit("imports", "");
+      await waitFor(() => document.body.innerText.includes("Export unavailable"), "missing export status");
+      document.querySelector("button.export-action").click();
+      await waitFor(() => document.querySelectorAll(".export-list input").length === 1, "only intact exports offered");
       if (restored.draft.text !== "edited after review" || files[0].blob || !files[1].blob || restored.draft.files[0].name !== "diagram.png") throw Error("Restored files differ from review");
     }
     Events.Emit("smoke-window-result", "ok");

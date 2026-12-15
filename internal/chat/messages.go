@@ -28,15 +28,16 @@ func (d Draft) empty() bool {
 }
 
 type Message struct {
-	ID       string       `json:"id"`
-	Sender   string       `json:"sender"`
-	Created  string       `json:"created"`
-	Imported string       `json:"imported"`
-	Exported string       `json:"exported"`
-	Text     string       `json:"text"`
-	Files    []Attachment `json:"files"`
-	State    string       `json:"state"`
-	SignFP   string       `json:"sign_fp"`
+	MissingEnvelope bool         `json:"missingEnvelope,omitempty"` // Derived for the timeline, never stored in the body.
+	ID              string       `json:"id"`
+	Sender          string       `json:"sender"`
+	Created         string       `json:"created"`
+	Imported        string       `json:"imported"`
+	Exported        string       `json:"exported"`
+	Text            string       `json:"text"`
+	Files           []Attachment `json:"files"`
+	State           string       `json:"state"`
+	SignFP          string       `json:"sign_fp"`
 }
 type Result struct {
 	Status    string  `json:"status"`
@@ -116,7 +117,7 @@ func (c *Chat) RemoveFile(id string, index int, blob string) error {
 	return c.saveDraft(id, d)
 }
 func (c *Chat) Messages(id string) ([]Message, error) {
-	rows, err := c.Vault.DB.Query("SELECT body FROM messages WHERE contact=? ORDER BY created,sender,id", id)
+	rows, err := c.Vault.DB.Query("SELECT body,envelope FROM messages WHERE contact=? ORDER BY created,sender,id", id)
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +127,7 @@ func (c *Chat) Messages(id string) ([]Message, error) {
 		if err = decode(r[0], &m); err != nil {
 			return nil, err
 		}
+		m.MissingEnvelope = m.Sender == c.Self.ID && len(r[1]) == 0
 		messages = append(messages, m)
 	}
 	return messages, nil

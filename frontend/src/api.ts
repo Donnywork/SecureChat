@@ -22,6 +22,7 @@ export interface Attachment {
   blob: string;
 }
 export interface Message {
+  missingEnvelope?: boolean;
   id: string;
   sender: string;
   created: string;
@@ -47,12 +48,14 @@ export interface View {
   backupRevision: number;
   restoreWarning?: string;
 }
+type FileChoice = { contact: string; blob: string };
 export interface Selection {
   contacts: boolean;
   all: boolean;
   conversations: string[];
   attachments: boolean;
-  pickedFiles: { contact: string; blob: string }[];
+  pickedFiles: FileChoice[];
+  omitEnvelopes: FileChoice[];
   revision?: number;
   drafts: boolean;
   settings: boolean;
@@ -62,12 +65,14 @@ export interface BackupFile extends Attachment {
   draft: boolean;
 }
 export interface BackupCatalog {
+  missingEnvelopes?: FileChoice[];
   revision: number;
   files: BackupFile[] | null;
   conversationBytes: Record<string, number>;
   unknownSizes?: Record<string, boolean>;
 }
 export interface Summary {
+  missingExports?: { contact: string; created: string }[];
   attachments: number;
   revision: number;
   conversationBytes?: Record<string, number>;
@@ -94,7 +99,7 @@ interface API {
   Text(id: string, text: string): Promise<void>;
   Remove(id: string, index: number, blob: string): Promise<void>;
   Trust(id: string, state: string, sign: string, kem: string): Promise<void>;
-  Password(old: string, next: string, confirm: string): Promise<void>;
+  Password(old: string, next: string, confirm: string): Promise<string>;
   Settings(minutes: number, theme: string): Promise<void>;
   Cancel(): Promise<void>;
   BackupCatalog(conversations: string[] | null): Promise<BackupCatalog>;

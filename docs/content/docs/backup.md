@@ -12,6 +12,10 @@ Click your name in the sidebar and open **Backup**. All conversations and availa
 2. In **Attachments**, sort by **Largest first** or **Smallest first** and select individual files. **Preview** opens a local thumbnail for supported JPEG and PNG images up to 4 MiB and four million pixels. Turning off drafts also removes draft-only files from the list.
 3. Choose a save location outside the vault. Click **Review selection** and expand each conversation to check the included files. Enter your current master password and click **Save encrypted backup**. The panel displays the saved path.
 
+If a draft edit failed to save, correct it or choose **Discard edit** before including that draft. You can also clear **Drafts in selected conversations** or exclude the affected conversation.
+
+If an outgoing message is missing its encrypted export file, review the contact and timestamp. Select **Keep the messages without their export files** to preserve the text and selected attachments. After restore, those messages show **Export unavailable**. Other complete messages can still be exported.
+
 For an existing file, check the full path, size, and modification time in the confirmation dialog. Choose **Replace** to overwrite that file or **Cancel** to keep it and pick a different name.
 
 If the vault changes after review, choose **Review selection** again. The app keeps your chosen location. If a file appears or changes at that location before you save, use **Change location…** to pick a new name or confirm which file to replace.
@@ -21,7 +25,7 @@ The `.pqbackup` contains your private identity keys. A fresh random key protects
 ## Restore into a fresh profile
 
 1. Choose **Restore a backup** from **Backup** or the lock screen. Enter an unused profile name, such as `bob-restore`, and click **Continue to restore**. A new window opens. On first launch, choose **Restore a backup** to restore directly into the empty profile.
-2. Enter the master password used when the backup was saved, then choose **Select backup and review**. Pick the `.pqbackup` and check the summary.
+2. Enter the master password used when the backup was saved, then choose **Select backup and review**. Pick the original `.pqbackup` file directly and check the summary. Restore accepts regular files only.
 3. Select **Restore into a new vault**. Unlock with the backup password and compare the fingerprints, history, and attachments with the original. Choose one copy for continued use. Restored copies have the same identity and evolve independently.
 
 If a restore is interrupted, reopening the profile removes temporary restore folders marked by the app. Older, unmarked `.restore-` folders may contain a vault that still opens with the backup password. If the app flags one, quit and check the profile folder. Keep the old folder until you have verified a working copy.
@@ -30,6 +34,8 @@ If a restore is interrupted, reopening the profile removes temporary restore fol
 
 > [!IMPORTANT]
 > The master password cannot be recovered. A backup can restore your identity if you remember **that backup’s password**. Changing the vault password leaves older backups protected by the password used at export.
+
+If Settings warns that your new password is active but the disk could not confirm the change, use the new password. Keep the old one too until you have restarted and confirmed that you can unlock the vault.
 
 For a new identity, launch a previously unused profile name and create a vault. To reuse an existing profile name, **quit that profile**, rename its entire `vault` folder to an unused name such as `vault-old`, then reopen the same profile. Keep the old directory in case you remember the password. Contacts will need to accept and verify your new identity.
 

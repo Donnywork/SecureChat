@@ -135,6 +135,18 @@ async function desktopSmoke(identity, canChangeAppearance) {
     button("Add to chat").click();
     await until(() => has("message text exceeds 1 MiB") && !button("Add to chat").disabled, "rejected edit");
     if (editor().value !== oversized || (await api.State()).messages.length) throw Error("Posted or discarded an unsaved edit");
+    button("Profile menu").click();
+    await until(() => button("Backup"), "backup after rejected edit");
+    button("Backup").click();
+    await until(() => has("current draft has an unsaved edit") && document.querySelector(".backup-total output")?.textContent.includes("bytes"), "draft error in backup dialog");
+    if (!button("Review selection").disabled) throw Error("Offered a backup of stale text");
+    document.querySelector(".backup-extra input").click();
+    await until(() => button("Review selection")?.matches(":enabled"), "allow backup without drafts");
+    button("Review selection").click();
+    await until(() => has("0 drafts") && button("Edit selection")?.matches(":enabled"), "excluded failed draft");
+    button("Close", document.querySelector(".backup-panel").closest('[role="dialog"]')).click();
+    await until(() => !document.querySelector(".backup-panel"), "closed backup with unsaved edit");
+    if (editor().value !== oversized) throw Error("Backup discarded an unsaved edit");
     for (const text of ["first message", "second message", "keep for later"]) {
       edit(text);
       editor().dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true}));
@@ -239,6 +251,9 @@ async function desktopSmoke(identity, canChangeAppearance) {
     button("Review selection").click();
     await until(() => !document.querySelector(".operation-status") && (button("Save encrypted backup") || document.querySelector(".MuiAlert-standardError")), "finished backup review");
     if (!button("Save encrypted backup")?.disabled) throw Error(`Backup review did not require a password: ${document.querySelector(".MuiAlert-standardError")?.innerText || "no error shown"}`);
+    const previousConsent = document.querySelector(".backup-review input[type=checkbox]");
+    if (!previousConsent || previousConsent.checked) throw Error("Expected an explicit decision on the missing export file");
+    previousConsent.click();
     await api.Text(approval.candidate.id, "edited after review");
     refresh();
     await until(() => has("Vault contents changed") && ready() && !button("Save encrypted backup"), "stale backup review");
@@ -249,6 +264,9 @@ async function desktopSmoke(identity, canChangeAppearance) {
     detail.querySelector("summary").click();
     if (detail.innerText.includes("first.pqmsg") || !detail.innerText.includes("second.pqmsg") || !detail.innerText.includes("diagram.png")) throw Error("Review differs from selection");
     fill(document.querySelector('.backup-review input[type="password"]'), "smoke password");
+    const consent = document.querySelector(".backup-review input[type=checkbox]");
+    if (!consent || consent.checked || !has("missing their encrypted export files") || !button("Save encrypted backup").disabled) throw Error("Missing export file did not require consent");
+    consent.click();
     await until(() => button("Save encrypted backup")?.matches(":enabled"), "enabled backup save");
     button("Save encrypted backup").click();
     await until(() => has("Backup saved to") && has("smoke.pqbackup"), "saved backup path");

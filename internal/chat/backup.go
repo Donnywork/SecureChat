@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -23,7 +24,8 @@ type Selection struct {
 	Contacts      bool         `json:"contacts"`
 	All           bool         `json:"all"`
 	Conversations []string     `json:"conversations"`
-	PickedFiles   []FileChoice `json:"pickedFiles"` // nil includes all available files when Attachments is enabled.
+	PickedFiles   []FileChoice `json:"pickedFiles"`             // nil includes all available files when Attachments is enabled.
+	OmitEnvelopes []FileChoice `json:"omitEnvelopes,omitempty"` // Only missing outgoing copies identified by the catalog.
 	Revision      *int64       `json:"revision,omitempty"`
 	Attachments   bool         `json:"attachments"`
 	Drafts        bool         `json:"drafts"`
@@ -39,12 +41,18 @@ type BackupFile struct {
 	Draft   bool   `json:"draft"`
 }
 type BackupCatalog struct {
+	MissingEnvelopes  []FileChoice     `json:"missingEnvelopes,omitempty"`
 	Revision          int64            `json:"revision"`
 	UnknownSizes      map[string]bool  `json:"unknownSizes,omitempty"`
 	Files             []BackupFile     `json:"files"`
 	ConversationBytes map[string]int64 `json:"conversationBytes"`
 }
+type MissingExport struct {
+	Contact string `json:"contact"`
+	Created string `json:"created"`
+}
 type Summary struct {
+	MissingExports    []MissingExport  `json:"missingExports,omitempty"`
 	ConversationBytes map[string]int64 `json:"conversationBytes,omitempty"`
 	Revision          int64            `json:"revision"`
 	Attachments       int              `json:"attachments"`
@@ -66,6 +74,7 @@ type backupData struct {
 const maxManifest = 64 << 20
 
 var errManifestLimit = errors.New("selection exceeds 64 MiB metadata limit")
+var errBackupChanged = errors.New("vault contents changed. Review the backup again")
 
 // A backup row is a JSON array of base64 strings. Count without creating a
 // second copy of its contents. Omitted (nil) columns encode as null.
@@ -153,9 +162,17 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 	for _, f := range s.PickedFiles {
 		allowed[f] = true
 	}
+	omit := make(map[FileChoice]bool, len(s.OmitEnvelopes))
+	for _, f := range s.OmitEnvelopes {
+		omit[f] = true
+	}
 	listed := map[FileChoice]bool{}
-	files := map[string]string{} // blob to conversation; shared bytes are counted once
-	addFile := func(id, contact string) error {
+	type backupMember struct {
+		contact  string
+		envelope bool
+	}
+	files := map[string]backupMember{} // Shared bytes are counted once.
+	addFile := func(id, contact string, envelope bool) error {
 		if !vault.ValidID(id) {
 			return errors.New("invalid stored file identifier")
 		}
@@ -167,7 +184,7 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 			return err
 		}
 		summary.ConversationBytes[contact] += metadataBytes - before
-		files[id] = contact
+		files[id] = backupMember{contact, envelope}
 		return nil
 	}
 	include := func(items []Attachment, contact string, draft bool) (bool, error) {
@@ -186,7 +203,7 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 				catalog.Files = append(catalog.Files, BackupFile{Attachment: f, Contact: contact, Draft: draft})
 				listed[choice] = true
 			}
-			if err := addFile(f.Blob, contact); err != nil {
+			if err := addFile(f.Blob, contact, false); err != nil {
 				return false, err
 			}
 		}
@@ -207,8 +224,20 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 			return err
 		}
 		if len(r[6]) > 0 {
+			blob := string(r[6])
+			if complete && omit[FileChoice{Contact: peer, Blob: blob}] {
+				// A missing export must never silently remove another message's
+				// copy, or a file that has since been recovered.
+				if _, err := c.Vault.StoredBlobSize(blob); err == nil {
+					return errBackupChanged
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+				complete = false
+				summary.MissingExports = append(summary.MissingExports, MissingExport{Contact: peer, Created: m.Created})
+			}
 			if complete {
-				if err := addFile(string(r[6]), peer); err != nil {
+				if err := addFile(blob, peer, true); err != nil {
 					return err
 				}
 			} else {
@@ -272,9 +301,16 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 		}
 	}
 	archiveBytes := entrySpan(metadataBytes) + 1024
-	for id, peer := range files {
+	for id, file := range files {
+		peer := file.contact
 		n, err := c.Vault.BlobSize(id)
 		if err != nil {
+			if file.envelope && errors.Is(err, os.ErrNotExist) {
+				if catalog == nil {
+					return b, summary, errBackupChanged
+				}
+				catalog.MissingEnvelopes = append(catalog.MissingEnvelopes, FileChoice{Contact: peer, Blob: id})
+			}
 			if catalog != nil {
 				catalog.UnknownSizes[peer] = true
 				continue
@@ -292,7 +328,7 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 	// viewed on its own. The actual archive and its breakdown count it only once.
 	if catalog != nil {
 		for _, f := range catalog.Files {
-			if files[f.Blob] == f.Contact {
+			if files[f.Blob].contact == f.Contact {
 				continue
 			}
 			n, err := c.Vault.BlobSize(f.Blob)
@@ -331,7 +367,7 @@ func (c *Chat) BackupCatalog(conversations []string) (BackupCatalog, error) {
 func (c *Chat) checkBackupRevision(expected *int64) (int64, error) {
 	revision := c.Vault.DB.TotalChanges()
 	if expected != nil && revision != *expected {
-		return 0, errors.New("vault contents changed. Review the backup again")
+		return 0, errBackupChanged
 	}
 	return revision, nil
 }

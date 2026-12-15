@@ -335,7 +335,10 @@ function App() {
     current?.trust === "Blocked" || current?.trust === "Key changed";
   const omitted = v?.draft?.files?.some((f) => !f.blob);
   const outgoing = msgs.filter(
-    (m) => m.sender === v?.self.id && !m.files?.some((f) => !f.blob),
+    (m) =>
+      m.sender === v?.self.id &&
+      !m.missingEnvelope &&
+      !m.files?.some((f) => !f.blob),
   );
   const ready = outgoing.filter((m) => !m.exported).length;
   const canPost =
@@ -553,11 +556,13 @@ function App() {
                                 {time(m.created)}
                               </time>{" "}
                               ·{" "}
-                              {mine && !m.exported
-                                ? m.files?.some((f) => !f.blob)
-                                  ? "Attachments omitted from backup"
-                                  : "Ready to export"
-                                : m.state}
+                              {mine && m.files?.some((f) => !f.blob)
+                                ? "Attachments omitted from backup"
+                                : m.missingEnvelope
+                                  ? "Export unavailable"
+                                  : mine && !m.exported
+                                    ? "Ready to export"
+                                    : m.state}
                               {new Date(m.created).getTime() >
                               Date.now() + 300000
                                 ? " · Sender time is in the future"
@@ -759,6 +764,7 @@ function App() {
                 ) : panel === "Backup" ? (
                   <Backup
                     v={v}
+                    draftError={draftError}
                     run={run}
                     busy={busy}
                     contactLabel={contactLabel}

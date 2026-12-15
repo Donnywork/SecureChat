@@ -9,6 +9,10 @@ import (
 	"path/filepath"
 )
 
+// ErrPublishedUnsynced means the new file is already visible. Only its
+// persistence across a crash is uncertain.
+var ErrPublishedUnsynced = errors.New("published but could not sync the destination directory")
+
 func Atomic(path string, write func(io.Writer) error) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".pending-")
 	if err != nil {

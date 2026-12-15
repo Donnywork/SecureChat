@@ -84,6 +84,20 @@ func init() {
 			if filePicks == 1 {
 				return inputFiles, nil
 			}
+			// Before the backup, simulate losing the cached export file for
+			// the last text-only message in this temporary smoke vault.
+			if filePicks == 3 {
+				err := d.with(func(c *chat.Chat) error {
+					rows, err := c.Vault.DB.Query("SELECT envelope FROM messages WHERE sender=? ORDER BY created DESC,id DESC LIMIT 1", c.Self.ID)
+					if err != nil || len(rows) != 1 {
+						return fmt.Errorf("missing smoke message: %v", err)
+					}
+					return os.Rename(filepath.Join(c.Vault.Dir, "files", string(rows[0][0])), filepath.Join(root, "missing-export"))
+				})
+				if err != nil {
+					return nil, err
+				}
+			}
 			return []string{thumbPath}, nil
 		}
 		peer := &Desktop{path: filepath.Join(root, "peer")}
