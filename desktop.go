@@ -227,13 +227,17 @@ func (d *Desktop) Remove(id string, index int, blob string) error {
 func (d *Desktop) Trust(id, state, sign, kem string) error {
 	return d.with(func(c *chat.Chat) error { return c.Trust(id, state, sign, kem) })
 }
-func (d *Desktop) Password(old, next, confirm string) error {
-	return d.with(func(c *chat.Chat) error {
+func (d *Desktop) Password(old, next, confirm string) (string, error) {
+	err := d.with(func(c *chat.Chat) error {
 		if next != confirm || len(next) < 10 {
 			return errors.New("confirm a new password of at least 10 characters")
 		}
 		return c.Vault.ChangePassword(old, next)
 	})
+	if errors.Is(err, vault.ErrPublishedUnsynced) {
+		return "Your new master password is active, but the disk could not confirm the change. Keep both passwords until you have restarted and unlocked the vault.", nil
+	}
+	return "", err
 }
 func (d *Desktop) Settings(minutes int, theme string) error {
 	return d.with(func(c *chat.Chat) error {
@@ -318,6 +322,7 @@ func (d *Desktop) ReviewBackup(s chat.Selection) (chat.Summary, error) {
 		if err == nil {
 			s.Conversations = slices.Clone(s.Conversations)
 			s.PickedFiles = slices.Clone(s.PickedFiles)
+			s.OmitEnvelopes = slices.Clone(s.OmitEnvelopes)
 			if s.Revision != nil {
 				revision := out.Revision
 				s.Revision = &revision
@@ -380,7 +385,7 @@ func (d *Desktop) ReviewRestore(password string) (chat.Summary, error) {
 	if err != nil || file == "" {
 		return out, err
 	}
-	f, err := os.Open(file)
+	f, _, err := openRegularFile(file)
 	if err != nil {
 		return out, err
 	}

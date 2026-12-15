@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"securechat/internal/chat"
 	pq "securechat/internal/crypto"
@@ -379,7 +380,9 @@ func openRegularFile(path string) (*os.File, os.FileInfo, error) {
 	if !info.Mode().IsRegular() {
 		return nil, nil, errors.New("choose a regular file")
 	}
-	f, err := os.Open(path)
+	// A regular file can be replaced with a FIFO between Lstat and Open.
+	// Avoid waiting for a writer before we can verify the opened file.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, err
 	}

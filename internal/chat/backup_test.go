@@ -372,3 +372,79 @@ func TestBackupCanExcludeMissingAttachment(t *testing.T) {
 		t.Fatal("unexpected export after omitting the missing file", est, out.Len())
 	}
 }
+
+func TestBackupRecoversHistoryWithMissingEnvelope(t *testing.T) {
+	owner, peer := person(t, "Owner"), person(t, "Contact")
+	must(t, owner.Accept(peer.Bundle))
+	id := peer.Self.ID
+	for _, text := range []string{"recover this text", "still exportable"} {
+		must(t, owner.SetText(id, text))
+		must(t, owner.Post(id))
+	}
+	messages, err := owner.Messages(id)
+	must(t, err)
+	must(t, owner.saveDraft(id, Draft{Text: "unfinished", Prepared: messages[0].ID}))
+	rows, err := owner.Vault.DB.Query("SELECT envelope FROM messages ORDER BY created,sender,id")
+	must(t, err)
+	blob := string(rows[0][0])
+	path := filepath.Join(owner.Vault.Dir, "files", blob)
+	must(t, os.Rename(path, path+".lost"))
+
+	catalog, err := owner.BackupCatalog(nil)
+	must(t, err)
+	if len(catalog.Files) != 0 || len(catalog.MissingEnvelopes) != 1 || catalog.MissingEnvelopes[0] != (FileChoice{id, blob}) {
+		t.Fatal("missing outgoing copy not identified", catalog)
+	}
+	s := Selection{Conversations: []string{id}, Drafts: true, Attachments: true, PickedFiles: []FileChoice{}, Revision: &catalog.Revision}
+	if _, err := owner.Estimate(s); !errors.Is(err, errBackupChanged) {
+		t.Fatal("silently dropped an unreviewed outgoing copy", err)
+	}
+	s.OmitEnvelopes = catalog.MissingEnvelopes
+	est, err := owner.Estimate(s)
+	must(t, err)
+	if len(est.MissingExports) != 1 || est.MissingExports[0] != (MissingExport{id, messages[0].Created}) || est.Files != 1 {
+		t.Fatal("review does not identify the affected message", est)
+	}
+	// Changes outside the database do not increment the SQLite revision.
+	var out bytes.Buffer
+	other := filepath.Join(owner.Vault.Dir, "files", string(rows[1][0]))
+	must(t, os.Rename(other, other+".lost"))
+	if err := owner.Backup(t.Context(), "test password", s, &out, nil); !errors.Is(err, errBackupChanged) || out.Len() != 0 {
+		t.Fatal("silently omitted a second copy that disappeared after review", err)
+	}
+	must(t, os.Rename(other+".lost", other))
+	must(t, os.Rename(path+".lost", path))
+	if err := owner.Backup(t.Context(), "test password", s, &out, nil); !errors.Is(err, errBackupChanged) || out.Len() != 0 {
+		t.Fatal("omitted a copy that is now available", err)
+	}
+	must(t, os.Rename(path, path+".lost"))
+	must(t, owner.Backup(t.Context(), "test password", s, &out, nil))
+	if est.Bytes != int64(out.Len()) {
+		t.Fatal("size estimate differs from saved backup")
+	}
+	dst := filepath.Join(t.TempDir(), "restored")
+	_, err = Restore(t.Context(), dst, "test password", &out, nil)
+	must(t, err)
+	v, err := vault.Open(dst, "test password")
+	must(t, err)
+	restored, err := Load(v)
+	must(t, err)
+	defer restored.Close()
+	history, err := restored.Messages(id)
+	must(t, err)
+	draft, err := restored.Draft(id)
+	must(t, err)
+	if len(history) != 2 || history[0].Text != messages[0].Text || !history[0].MissingEnvelope || history[1].MissingEnvelope || draft.Text != "unfinished" || draft.Prepared != "" {
+		t.Fatal("incorrect recovered history or draft", history, draft)
+	}
+	if err := restored.ExportMessages(id, []string{history[0].ID}, func([]string) error {
+		t.Fatal("published a missing message")
+		return nil
+	}); err == nil {
+		t.Fatal("accepted an unavailable message")
+	}
+	must(t, restored.ExportMessages(id, []string{history[1].ID}, func(blobs []string) error {
+		var envelope bytes.Buffer
+		return v.ReadBlob(blobs[0], &envelope)
+	}))
+}

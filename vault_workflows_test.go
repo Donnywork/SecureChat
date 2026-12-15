@@ -152,8 +152,8 @@ func TestRestoreFromExistingProfile(t *testing.T) {
 	if err := owner.Backup(password, selection, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := owner.Password(password, "new master password", "new master password"); err != nil {
-		t.Fatal(err)
+	if warning, err := owner.Password(password, "new master password", "new master password"); err != nil || warning != "" {
+		t.Fatal(warning, err)
 	}
 	var target *Desktop
 	owner.launchWindow = func(args ...string) error {
