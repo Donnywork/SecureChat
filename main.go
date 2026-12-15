@@ -42,6 +42,24 @@ func saveFile(title, filename string) (string, error) {
 	}).PromptForSingleSelection()
 }
 
+func confirmReplace(path string, file os.FileInfo) bool {
+	app := application.Get()
+	win, _ := app.Window.GetByName("main")
+	dialog := app.Dialog.Question().AttachToWindow(win).SetTitle("Replace existing file?").
+		SetMessage(fmt.Sprintf("%s\n\n%d bytes, last modified %s\n\nReplacing this file will erase its current contents.",
+			path, file.Size(), file.ModTime().Local().Format("2006-01-02 15:04:05 MST")))
+	answer := make(chan bool, 1)
+	dialog.AddButton("Replace").OnClick(func() { answer <- true })
+	dialog.AddButton("Cancel").SetAsCancel().SetAsDefault().OnClick(func() { answer <- false })
+	dialog.Show()
+	select {
+	case ok := <-answer:
+		return ok
+	case <-app.Context().Done():
+		return false
+	}
+}
+
 func launchDesktop(args ...string) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -90,6 +108,7 @@ func main() {
 		launchWindow: launchDesktop,
 		exchangeDir:  filepath.Join(home, "Secure Chat Exports"),
 		pickFolder:   openFolder, saveDialog: saveFile,
+		confirmReplace: confirmReplace, portable: p.dir == p.vault,
 	}
 	openFiles := func(title, directory string) *application.OpenFileDialogStruct {
 		app := application.Get()

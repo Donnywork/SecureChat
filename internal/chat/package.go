@@ -40,7 +40,10 @@ func (m manifest) validate() error {
 	if m.Version != 1 || !vault.ValidID(m.ID) || !vault.ValidID(m.Recipient) || !vault.ValidID(m.Sender) || len(m.Attachments) > 64 || len(m.Text) > 1<<20 || !utf8.ValidString(m.Text) || len(m.Identity) > maxIdentity {
 		return errors.New("invalid message metadata")
 	}
-	if _, err := time.Parse(time.RFC3339Nano, m.Created); err != nil {
+	// A valid local timestamp can cross a four-digit year boundary in UTC.
+	// The timeline and backup records both use fixed-width UTC dates.
+	created, err := time.Parse(time.RFC3339Nano, m.Created)
+	if err != nil || created.UTC().Year() < 0 || created.UTC().Year() > 9999 {
 		return errors.New("invalid signed timestamp")
 	}
 	var sum int64

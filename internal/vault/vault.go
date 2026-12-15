@@ -147,15 +147,11 @@ func StreamSize(plaintext int64) int64 {
 
 // BlobSize reads only the stored length. Backup review never decrypts file contents for sizing.
 func (v *Vault) BlobSize(id string) (int64, error) {
-	if !ValidID(id) {
-		return 0, errors.New("invalid file identifier")
-	}
-	info, err := os.Lstat(filepath.Join(v.Dir, "files", id))
+	n, err := v.StoredBlobSize(id)
 	if err != nil {
 		return 0, err
 	}
-	n := info.Size()
-	if !info.Mode().IsRegular() || n < StreamSize(0) || n > StreamSize(MaxAttachment+(8<<20)) {
+	if n < StreamSize(0) || n > StreamSize(MaxAttachment+(8<<20)) {
 		return 0, errors.New("invalid stored file size")
 	}
 	segments := (n + streamSegment - 1) / streamSegment
@@ -210,6 +206,22 @@ func (v *Vault) RestoreBlob(id string, src io.Reader) (int64, error) {
 	})
 	return n, err
 }
+
+// StoredBlobSize checks the file type without assuming the ciphertext is intact.
+func (v *Vault) StoredBlobSize(id string) (int64, error) {
+	if !ValidID(id) {
+		return 0, errors.New("invalid attachment identifier")
+	}
+	info, err := os.Lstat(filepath.Join(v.Dir, "files", id))
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, errors.New("expected a regular attachment file")
+	}
+	return info.Size(), nil
+}
+
 func (v *Vault) ReadBlob(id string, w io.Writer) error {
 	if !ValidID(id) {
 		return errors.New("invalid attachment identifier")

@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"image"
 	"image/png"
@@ -176,6 +177,25 @@ func TestMixedFileDrop(t *testing.T) {
 			t.Fatal("attachment changed", i, err)
 		}
 	}
+
+	// Simulate a Select between two members of a drop without relying on
+	// scheduling. Both ordinary files must land in the original draft.
+	target := d.captureImport()
+	d.importInto(target, []string{write("before.txt", []byte("before"))})
+	if err := d.Select(carol.Self.ID); err != nil {
+		t.Fatal(err)
+	}
+	d.importInto(target, []string{write("after.txt", []byte("after"))})
+	for id, want := range map[string]int{alice.Self.ID: 2, carol.Self.ID: 0} {
+		draft, err := bob.Draft(id)
+		if err != nil || len(draft.Files) != want {
+			t.Fatalf("drop split across conversations: wanted %d files, got %d, %v", want, len(draft.Files), err)
+		}
+	}
+	d.session = alice
+	if got := d.importInto(target, []string{first, other}); !slices.Equal(got, []string{"cancelled"}) {
+		t.Fatalf("continued importing in a different session: %q", got)
+	}
 }
 
 func postEnvelope(t *testing.T, sender *chat.Chat, peer string) []byte {
@@ -248,6 +268,42 @@ func TestApprovalRetriesOnlyFailedMessages(t *testing.T) {
 	}
 }
 
+func TestArmorMatchesObjectType(t *testing.T) {
+	var sender, recipient Desktop
+	for d, name := range map[*Desktop]string{&sender: "Sender", &recipient: "Recipient"} {
+		d.path = filepath.Join(t.TempDir(), "vault")
+		if err := d.Open(name, "test password", "test password", true); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(d.closeSession)
+	}
+	peer := recipient.session.Self.ID
+	if err := sender.session.Accept(recipient.session.Bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := sender.Text(peer, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	message := postEnvelope(t, sender.session, peer)
+	identity := sender.session.Bundle
+	paste := func(label string, data []byte) error {
+		_, err := recipient.Paste(string(pem.EncodeToMemory(&pem.Block{Type: label, Bytes: data})))
+		return err
+	}
+	if paste("PQ MESSAGE", identity) == nil || paste("PQ IDENTITY", message) == nil || len(recipient.pending) != 0 {
+		t.Fatal("accepted mislabeled text")
+	}
+	if err := paste("PQ IDENTITY", identity); err != nil {
+		t.Fatal(err)
+	}
+	if err := paste("PQ MESSAGE", message); err != nil {
+		t.Fatal(err)
+	}
+	if len(recipient.pending) != 1 || len(recipient.pending[0].blobs) != 1 {
+		t.Fatal("expected one identity review with one attached message")
+	}
+}
+
 func TestSaveDialogCanOutliveSession(t *testing.T) {
 	d := &Desktop{path: filepath.Join(t.TempDir(), "vault")}
 	if err := d.Open("Owner", "test password", "test password", true); err != nil {
@@ -273,6 +329,101 @@ func TestSaveDialogCanOutliveSession(t *testing.T) {
 	}
 	if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("stale dialog published a backup", err)
+	}
+}
+
+func TestExportChecksChosenFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "export")
+	d := backupDesktop(t, "Owner", path)
+	peer := backupDesktop(t, "Peer", path).session
+	id := peer.Self.ID
+	if err := d.session.Accept(peer.Bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Select(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.session.Attach(id, "document", bytes.NewBufferString("doc"), 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Post(id); err != nil {
+		t.Fatal(err)
+	}
+	list, err := d.session.Messages(id)
+	if err != nil || len(list) != 1 {
+		t.Fatal("missing message", err)
+	}
+	// Another profile takes the chosen name while the writer is streaming.
+	err = d.backupTarget.save(t.Context(), d.dataRoot, func(w io.Writer) error {
+		return os.WriteFile(path, []byte("other"), 0600)
+	})
+	if err == nil {
+		t.Fatal("replaced a file that appeared after selection")
+	}
+	for _, save := range []func() error{
+		func() error { return d.SaveAttachment(list[0].Files[0].Blob) },
+		func() error { _, err := d.ExportSelection(id, []string{list[0].ID}); return err },
+	} {
+		d.confirmReplace = func(string, os.FileInfo) bool { return false }
+		if err := save(); err != errCancel {
+			t.Fatal("missing replacement confirmation", err)
+		}
+		d.confirmReplace = func(string, os.FileInfo) bool {
+			if err := os.WriteFile(path, []byte("changed again"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			return true
+		}
+		if err := save(); err == nil {
+			t.Fatal("export overwrote a changed file")
+		}
+		if b, err := os.ReadFile(path); err != nil || string(b) != "changed again" {
+			t.Fatal("lost intervening file", err)
+		}
+		d.confirmReplace = func(string, os.FileInfo) bool { return true }
+		if err := save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPostWaitsForAllDropsOnDraft(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "input")
+	d := backupDesktop(t, "Owner", path)
+	peer := backupDesktop(t, "Peer", path).session
+	id := peer.Self.ID
+	if err := d.session.Accept(peer.Bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Select(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Text(id, "whole batch"); err != nil {
+		t.Fatal(err)
+	}
+	target := d.captureImport()
+	first, second := d.beginImport(target), d.beginImport(target)
+	attach := func(name string) {
+		t.Helper()
+		if err := d.session.Attach(id, name, bytes.NewReader(nil), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	attach("first")
+	first()
+	if err := d.Post(id); err == nil {
+		t.Fatal("posted before both drops finished")
+	}
+	attach("second")
+	second()
+	other := d.beginImport(importTarget{session: peer, contact: id})
+	defer other()
+	if err := d.Post(id); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := d.session.Messages(id)
+	if err != nil || len(messages) != 1 || len(messages[0].Files) != 2 || messages[0].Text != "whole batch" {
+		t.Fatal("drop split across two drafts", err)
 	}
 }
 

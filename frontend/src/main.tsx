@@ -28,7 +28,7 @@ import {
   ShieldQuestionMark,
 } from "lucide-react";
 import "./style.css";
-import { api, size, type Contact, type View } from "./api";
+import { api, size, type Contact, type Run, type View } from "./api";
 import { Backup } from "./backup";
 import { Fingerprints, Gate, ImportPanel, Settings } from "./dialogs";
 import { IdentityPanel } from "./identity";
@@ -72,7 +72,8 @@ function App() {
   const [saveFile, confirmSave] = useState("");
   const [exporting, showExport] = useState(false);
   const revision = useRef(0),
-    running = useRef(false),
+    running = useRef<symbol | null>(null),
+    locking = useRef(false),
     follow = useRef(true),
     pendingSave = useRef<Promise<string | null>>(Promise.resolve(null)),
     dirty = useRef(false),
@@ -84,6 +85,7 @@ function App() {
     anchor = useRef<{ id: string; top: number } | undefined>(undefined),
     lastActive = useRef("");
   const refresh = async () => {
+    if (locking.current) return;
     const rev = ++revision.current;
     const next = await api.State();
     if (rev !== revision.current) return;
@@ -96,6 +98,8 @@ function App() {
   };
   const clear = () => {
     ++revision.current;
+    running.current = null;
+    work(false);
     dirty.current = false;
     scope.current = "";
     set(undefined);
@@ -110,39 +114,64 @@ function App() {
     setImportReport("");
     setDraftError("");
     anchor.current = undefined;
-    void refresh().catch((e) => tell(String(e)));
+    pendingSave.current = Promise.resolve(null);
   };
-  const run = async (
-    fn: (saveError: string | null) => Promise<unknown>,
-    canCancel = false,
-  ) => {
-    if (running.current) return;
-    running.current = true;
+  const locked = () => {
+    clear();
+    void refresh().catch((e) => setFailure(String(e)));
+  };
+  // Lock must still work while another action owns the busy indicator. Hide
+  // the session immediately, including while Go finishes an in-flight post.
+  const lock = async () => {
+    if (locking.current) return;
+    locking.current = true;
+    const save = pendingSave.current;
+    clear();
+    try {
+      await save;
+      await api.Lock();
+    } catch (e) {
+      setFailure(`Could not lock vault: ${String(e)}`);
+    } finally {
+      locking.current = false;
+      void refresh().catch((e) => setFailure(String(e)));
+    }
+  };
+  const run: Run = async (fn, canCancel = false) => {
+    if (running.current || locking.current) return;
+    const action = Symbol();
+    running.current = action;
     setFailure("");
     work(true);
     setCancellable(canCancel);
     count(0);
     try {
       const saveError = await pendingSave.current;
-      await fn(saveError);
+      if (running.current !== action) return;
+      const apply = await fn(saveError);
+      if (running.current === action) apply?.();
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      if (message !== "cancelled") setFailure(message);
+      if (running.current === action && message !== "cancelled")
+        setFailure(message);
     } finally {
       try {
-        await refresh();
+        if (running.current === action) await refresh();
       } catch (e) {
-        setFailure(String(e));
+        if (running.current === action) setFailure(String(e));
       }
-      running.current = false;
-      work(false);
+      if (running.current === action) {
+        running.current = null;
+        work(false);
+      }
     }
   };
   useEffect(() => {
     void refresh().catch((e) => tell(String(e)));
     const off = [
-      Events.On("locked", clear),
+      Events.On("locked", locked),
       Events.On("imports", ({ data: s }) => {
+        if (locking.current) return;
         if (s) {
           setImportReport(s);
           tell("Import complete. View results in Import.");
@@ -251,9 +280,11 @@ function App() {
           "Correct or discard the unsaved edit before switching conversations.",
         );
       await api.Select(id);
-      dirty.current = false;
-      open("");
-      inspect(undefined);
+      return () => {
+        dirty.current = false;
+        open("");
+        inspect(undefined);
+      };
     });
   const edit = (s: string) => {
     if (!v) return;
@@ -280,10 +311,12 @@ function App() {
     void run(async (saveError) => {
       if (postingEdit && saveError !== null) throw saveError;
       await api.Post(v.active);
-      follow.current = true;
-      composerInput.current?.focus();
-      if (pendingSave.current === save && saveError === null)
-        dirty.current = false;
+      return () => {
+        follow.current = true;
+        composerInput.current?.focus();
+        if (pendingSave.current === save && saveError === null)
+          dirty.current = false;
+      };
     });
   };
   const close = () => {
@@ -341,7 +374,9 @@ function App() {
       <CssBaseline enableColorScheme />
       <div className="app" data-theme={theme.palette.mode}>
         {!v ? (
-          <main className="gate">Opening vault…</main>
+          <main className="gate">
+            {locking.current ? "Locking vault…" : "Opening vault…"}
+          </main>
         ) : v.phase !== "open" ? (
           <Gate key={v.phase} v={v} run={run} busy={busy} />
         ) : (
@@ -353,7 +388,7 @@ function App() {
               label={contactLabel}
               choose={choose}
               open={open}
-              lock={() => run(() => api.Lock())}
+              lock={lock}
               hidden={!sidebarOpen}
               toggle={toggleSidebar}
               toggleRef={sidebarToggleRef}
@@ -495,9 +530,12 @@ function App() {
                                         <Button
                                           size="small"
                                           onClick={() =>
-                                            run(async () =>
-                                              image(await api.Preview(f.blob)),
-                                            )
+                                            run(async () => {
+                                              const uri = await api.Preview(
+                                                f.blob,
+                                              );
+                                              return () => image(uri);
+                                            })
                                           }
                                         >
                                           Preview
@@ -582,7 +620,7 @@ function App() {
                         onClick={() =>
                           run(async () => {
                             const report = await api.AttachFiles(v.active);
-                            if (report) tell(report);
+                            if (report) return () => tell(report);
                           })
                         }
                       >
@@ -761,7 +799,7 @@ function App() {
                             contact.sign_fp,
                             contact.kem_fp,
                           );
-                          inspect(undefined);
+                          return () => inspect(undefined);
                         })
                       }
                     >

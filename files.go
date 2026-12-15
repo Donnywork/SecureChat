@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
@@ -37,14 +38,70 @@ func (d *Desktop) pickUnlocked(pick func() (string, error)) (path string, err er
 	return pick()
 }
 
-func (d *Desktop) savePath(title, name string) (string, error) {
-	path, err := d.pickUnlocked(func() (string, error) {
-		return d.saveDialog(title, name)
+type saveTarget struct {
+	path      string
+	directory os.FileInfo
+	file      os.FileInfo // nil means the user chose an unused name.
+}
+
+func (d *Desktop) chooseSave(title, name string) (saveTarget, error) {
+	var target saveTarget
+	_, err := d.pickUnlocked(func() (string, error) {
+		path, err := d.saveDialog(title, name)
+		if err != nil {
+			return "", err
+		}
+		if path == "" {
+			return "", errCancel
+		}
+		// Observe the destination before waiting for the session mutex. A
+		// long-running import can hold it while another profile saves.
+		dir, err := exportDirectory(d.dataRoot, path)
+		if err != nil {
+			return "", err
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return "", err
+		}
+		defer root.Close()
+		parent, err := root.Stat(".")
+		if err != nil {
+			return "", err
+		}
+		// Stat the open handle so Windows captures the file ID immediately.
+		f, file, err := openRegularFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if f != nil {
+			f.Close()
+		}
+		target = saveTarget{path: path, directory: parent, file: file}
+		return path, nil
 	})
-	if err == nil && path == "" {
-		err = errCancel
+	if err == nil && target.file != nil {
+		// Native choosers differ in whether they ask about an overwrite.
+		// Bind approval to the specific file we will check again at commit.
+		_, err = d.pickUnlocked(func() (string, error) {
+			if d.confirmReplace == nil || !d.confirmReplace(target.path, target.file) {
+				return "", errCancel
+			}
+			return target.path, nil
+		})
 	}
-	return path, err
+	if err != nil {
+		return saveTarget{}, err
+	}
+	return target, nil
+}
+
+func (target saveTarget) save(ctx context.Context, dataRoot string, write func(io.Writer) error) error {
+	dir, err := exportDirectory(dataRoot, target.path)
+	if err != nil {
+		return err
+	}
+	return vault.SaveSelected(ctx, filepath.Join(dir, filepath.Base(target.path)), target.directory, target.file, write)
 }
 
 func exportDirectory(dataRoot, path string) (string, error) {
@@ -73,11 +130,7 @@ func exportDirectory(dataRoot, path string) (string, error) {
 }
 
 func saveOutsideProfiles(dataRoot, path string, write func(io.Writer) error) error {
-	dir, err := exportDirectory(dataRoot, path)
-	if err != nil {
-		return err
-	}
-	return vault.Atomic(filepath.Join(dir, filepath.Base(path)), write)
+	return (saveTarget{path: path}).save(context.Background(), dataRoot, write)
 }
 
 func (d *Desktop) ChooseIdentityFolder() (string, error) {
@@ -141,6 +194,9 @@ func (d *Desktop) Post(contact string) error {
 		if d.active != contact {
 			return errors.New("select the intended conversation first")
 		}
+		if d.imports[importTarget{c, contact}] > 0 {
+			return errors.New("wait for the file import to finish, then review the attachments and try again")
+		}
 		return c.Post(contact)
 	})
 }
@@ -158,13 +214,13 @@ func (d *Desktop) ExportSelection(contact string, ids []string) (string, error) 
 		if len(ids) > 1 {
 			name = "messages-" + vault.RandomID() + ".pqbatch"
 		}
-		var err error
-		path, err = d.savePath("Export encrypted messages", name)
+		target, err := d.chooseSave("Export encrypted messages", name)
 		if err != nil {
 			return err
 		}
+		path = target.path
 		return c.ExportMessages(contact, ids, func(blobs []string) error {
-			return saveOutsideProfiles(d.dataRoot, path, func(w io.Writer) error { return writeMessages(c, blobs, w) })
+			return target.save(context.Background(), d.dataRoot, func(w io.Writer) error { return writeMessages(c, blobs, w) })
 		})
 	})
 	if err != nil {
@@ -173,24 +229,48 @@ func (d *Desktop) ExportSelection(contact string, ids []string) (string, error) 
 	return path, nil
 }
 
+// A drop can outlive the active conversation. Only ordinary files use the
+// captured draft. Signed messages still route by their verified sender.
+type importTarget struct {
+	session *chat.Chat
+	contact string
+}
+
+func (d *Desktop) captureImport() importTarget {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return importTarget{d.session, d.active}
+}
+
 func (d *Desktop) Pick() error {
+	target := d.captureImport()
+	if target.session == nil {
+		return errLocked
+	}
 	paths, err := d.pickFiles("Import messages, identities or draft attachments")
 	if err != nil {
 		return err
 	}
-	d.importPaths(paths)
+	d.importAndReport(target, paths)
 	return nil
 }
 
 func (d *Desktop) AttachFiles(contact string) (string, error) {
+	target := d.captureImport()
+	if target.session == nil {
+		return "", errLocked
+	}
+	if target.contact != contact || contact == "" {
+		return "", errors.New("select the intended conversation and try again")
+	}
 	paths, err := d.pickFiles("Choose files for one message")
 	if err != nil || len(paths) == 0 {
 		return "", err
 	}
 	var report string
 	err = d.with(func(c *chat.Chat) error {
-		if d.active != contact || contact == "" {
-			return errors.New("select the intended conversation and try again")
+		if c != target.session || d.active != contact {
+			return errCancel
 		}
 		report = attachFiles(c, contact, paths)
 		return nil
@@ -220,19 +300,52 @@ func attachFiles(c *chat.Chat, contact string, paths []string) string {
 	return strings.Join(append([]string{fmt.Sprintf("Attached %d of %d", added, len(paths))}, failed...), " · ")
 }
 func (d *Desktop) importPaths(paths []string) {
-	if len(paths) == 0 {
+	d.importAndReport(d.captureImport(), paths)
+}
+
+func (d *Desktop) importAndReport(target importTarget, paths []string) {
+	if len(paths) == 0 || target.session == nil {
 		return
 	}
-	results := d.importBatch(paths)
+	results := d.importInto(target, paths)
 	for i := range results {
 		if i < 128 {
 			results[i] = filepath.Base(paths[i]) + " — " + results[i]
 		}
 	}
-	d.emit("imports", strings.Join(results, "\n"))
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.session == target.session {
+		d.emit("imports", strings.Join(results, "\n"))
+	}
 }
 
 func (d *Desktop) importBatch(paths []string) []string {
+	return d.importInto(d.captureImport(), paths)
+}
+
+// Keep the mutex available between files for lock and navigation. Overlapping
+// drops can only release the draft for posting once the last one finishes.
+func (d *Desktop) beginImport(target importTarget) func() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.imports == nil {
+		d.imports = make(map[importTarget]int)
+	}
+	d.imports[target]++
+	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.imports[target]--
+		if d.imports[target] == 0 {
+			delete(d.imports, target)
+		}
+	}
+}
+
+func (d *Desktop) importInto(target importTarget, paths []string) []string {
+	finish := d.beginImport(target)
+	defer finish()
 	reports := []string{}
 	for i, path := range paths {
 		if i >= 128 {
@@ -240,7 +353,17 @@ func (d *Desktop) importBatch(paths []string) []string {
 			break
 		}
 		var status string
-		err := d.with(func(c *chat.Chat) error { var err error; status, err = d.importPath(c, path); return err })
+		err := d.with(func(c *chat.Chat) error {
+			if c != target.session {
+				return errCancel
+			}
+			var err error
+			status, err = d.importPath(c, target.contact, path)
+			return err
+		})
+		if errors.Is(err, errCancel) || errors.Is(err, errLocked) {
+			return append(reports, err.Error())
+		}
 		if err != nil {
 			status = err.Error()
 		}
@@ -250,7 +373,10 @@ func (d *Desktop) importBatch(paths []string) []string {
 }
 func openRegularFile(path string) (*os.File, os.FileInfo, error) {
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
 		return nil, nil, errors.New("choose a regular file")
 	}
 	f, err := os.Open(path)
@@ -260,12 +386,12 @@ func openRegularFile(path string) (*os.File, os.FileInfo, error) {
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(info, opened) {
 		f.Close()
-		return nil, nil, errors.New("file changed before import")
+		return nil, nil, errors.New("file changed while opening")
 	}
 	return f, opened, nil
 }
 
-func (d *Desktop) importPath(c *chat.Chat, path string) (string, error) {
+func (d *Desktop) importPath(c *chat.Chat, contact, path string) (string, error) {
 	f, info, err := openRegularFile(path)
 	if err != nil {
 		return "", err
@@ -286,10 +412,10 @@ func (d *Desktop) importPath(c *chat.Chat, path string) (string, error) {
 		return "", errors.New("choose Restore a backup in Backup or on the lock screen")
 	}
 	if !pq.HasExchangePrefix(prefix) && !armor && ext != ".pqmsg" && ext != ".pqidentity" {
-		if d.active == "" {
+		if contact == "" {
 			return "", errors.New("select a conversation to attach this file")
 		}
-		return "Attached to draft", c.Attach(d.active, filepath.Base(path), f, info.Size())
+		return "Attached to draft", c.Attach(contact, filepath.Base(path), f, info.Size())
 	}
 	max := int64(pq.MaxPackage + 65536)
 	if armor {
@@ -323,12 +449,18 @@ func (d *Desktop) armor(c *chat.Chat, text []byte) (string, error) {
 	if b == nil || len(bytes.TrimSpace(rest)) != 0 || (b.Type != "PQ IDENTITY" && b.Type != "PQ MESSAGE") {
 		return "", errors.New("paste the complete encrypted message or public identity, including the BEGIN and END lines")
 	}
-	return d.exchange(c, b.Bytes)
+	if b.Type == "PQ MESSAGE" {
+		return d.receiveEnvelope(c, b.Bytes)
+	}
+	return d.importIdentity(c, b.Bytes)
 }
 func (d *Desktop) exchange(c *chat.Chat, data []byte) (string, error) {
 	if pq.InspectEnvelope(data) {
 		return d.receiveEnvelope(c, data)
 	}
+	return d.importIdentity(c, data)
+}
+func (d *Desktop) importIdentity(c *chat.Chat, data []byte) (string, error) {
 	_, who, err := chat.InspectIdentity(data)
 	if err != nil {
 		return "", errors.New("invalid identity or encrypted message")
@@ -440,11 +572,11 @@ func (d *Desktop) SaveAttachment(blob string) error {
 		if err != nil {
 			return err
 		}
-		path, err := d.savePath("Save file", f.Name)
+		target, err := d.chooseSave("Save file", f.Name)
 		if err != nil {
 			return err
 		}
-		return saveOutsideProfiles(d.dataRoot, path, func(w io.Writer) error { return c.Vault.ReadBlob(blob, w) })
+		return target.save(context.Background(), d.dataRoot, func(w io.Writer) error { return c.Vault.ReadBlob(blob, w) })
 	})
 }
 func (d *Desktop) Preview(blob string) (string, error) {

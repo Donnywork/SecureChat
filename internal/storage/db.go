@@ -79,6 +79,12 @@ func (d *DB) Close() {
 	}
 }
 
+// TotalChanges tracks writes on this vault's single connection, including
+// changes that leave row counts and serialized sizes unchanged.
+func (d *DB) TotalChanges() int64 {
+	return int64(C.sqlite3_total_changes64(d.handle))
+}
+
 // Query copies each column's SQLite byte representation before stepping. User
 // data is bound separately. Callers supply static, single-statement SQL.
 func (d *DB) Query(sql string, args ...any) ([][][]byte, error) {

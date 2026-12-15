@@ -90,3 +90,33 @@ func TestRoutingAndIdentityChanges(t *testing.T) {
 		t.Fatal("changed identity replaced pin")
 	}
 }
+
+func TestUTCYearBoundaries(t *testing.T) {
+	alice, bob := person(t, "Alice"), person(t, "Bob")
+	must(t, bob.Accept(alice.Bundle))
+	m := manifest{Version: 1, ID: vault.RandomID(), Sender: alice.Self.ID, SignFP: alice.Self.SignFP, Identity: alice.Bundle, Recipient: bob.Self.ID, KEMFP: bob.Self.KEMFP, Created: "2000-01-01T00:00:00+00:00", Text: "example"}
+	raw, err := pack(m, nil)
+	must(t, err)
+	for _, date := range []string{"9999-12-31T23:59:59-01:00", "0000-01-01T00:00:00+01:00"} {
+		packet, err := pq.Seal(alice.keys, bob.keys.KEMCert, bytes.Replace(raw, []byte(m.Created), []byte(date), 1))
+		must(t, err)
+		if _, err := bob.Receive(packet); err == nil {
+			t.Fatalf("accepted out-of-range UTC year for %s", date)
+		}
+	}
+	m.Created = "9999-12-31T23:59:59+01:00"
+	raw, err = pack(m, nil)
+	must(t, err)
+	packet, err := pq.Seal(alice.keys, bob.keys.KEMCert, raw)
+	must(t, err)
+	_, err = bob.Receive(packet)
+	must(t, err)
+	_, err = bob.Estimate(Selection{All: true})
+	must(t, err)
+	// Older builds could have accepted records that the restore path rejects.
+	must(t, bob.insert(alice.Self.ID, Message{Sender: m.Sender, ID: vault.RandomID(), Created: "10000-01-01T00:00:00.000000000Z"}, [32]byte{}, "", 0))
+	var buf bytes.Buffer
+	if err := bob.Backup(t.Context(), "test password", Selection{All: true}, &buf, nil); err == nil || buf.Len() != 0 {
+		t.Fatal("exported a legacy timestamp that cannot be restored")
+	}
+}

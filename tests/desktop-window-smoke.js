@@ -33,7 +33,7 @@ async function desktopWindowSmoke(action) {
       await Call.ByName("main.Desktop.Select", state.contacts[0].id);
       const restored = await Call.ByName("main.Desktop.State");
       const files = restored.messages[0].files;
-      if (files[0].blob || !files[1].blob || restored.draft.files[0].name !== "diagram.png") throw Error("Restored files differ from review");
+      if (restored.draft.text !== "edited after review" || files[0].blob || !files[1].blob || restored.draft.files[0].name !== "diagram.png") throw Error("Restored files differ from review");
     }
     Events.Emit("smoke-window-result", "ok");
   } catch (err) {

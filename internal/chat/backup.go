@@ -198,6 +198,9 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 		if err := decode(r[5], &m); err != nil {
 			return err
 		}
+		if !storedTime(m.Created) || m.Created != string(r[3]) {
+			return errors.New("a selected conversation contains a message timestamp that cannot be restored")
+		}
 		peer := string(r[2])
 		complete, err := include(m.Files, peer, false)
 		if err != nil {
@@ -228,6 +231,9 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 			var d Draft
 			if err := decode(r[1], &d); err != nil {
 				return err
+			}
+			if d.empty() { // Older vaults may still contain cleared drafts.
+				return nil
 			}
 			peer := string(r[0])
 			complete, err := include(d.Files, peer, true)
@@ -323,15 +329,11 @@ func (c *Chat) BackupCatalog(conversations []string) (BackupCatalog, error) {
 }
 
 func (c *Chat) checkBackupRevision(expected *int64) (int64, error) {
-	rows, err := c.Vault.DB.Query("SELECT total_changes()")
-	if err != nil {
-		return 0, err
-	}
-	revision, err := strconv.ParseInt(string(rows[0][0]), 10, 64)
-	if err == nil && expected != nil && revision != *expected {
+	revision := c.Vault.DB.TotalChanges()
+	if expected != nil && revision != *expected {
 		return 0, errors.New("vault contents changed. Review the backup again")
 	}
-	return revision, err
+	return revision, nil
 }
 
 type progressWriter struct {
@@ -412,7 +414,10 @@ func (c *Chat) Backup(ctx context.Context, password string, s Selection, out io.
 		if err = t.Close(); err != nil {
 			return err
 		}
-		return ew.Close()
+		if err := ew.Close(); err != nil {
+			return err
+		}
+		return ctx.Err()
 	})
 }
 

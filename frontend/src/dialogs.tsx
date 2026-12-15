@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { Button, MenuItem, Tab, Tabs, TextField } from "@mui/material";
-import { api, size, type Contact, type Summary, type View } from "./api";
+import {
+  api,
+  size,
+  type Contact,
+  type Run,
+  type Summary,
+  type View,
+} from "./api";
 
 export function Fingerprints({ c }: { c: Contact }) {
   return (
@@ -12,10 +19,6 @@ export function Fingerprints({ c }: { c: Contact }) {
     </dl>
   );
 }
-export type Run = (
-  fn: () => Promise<unknown>,
-  cancellable?: boolean,
-) => Promise<void>;
 
 export function ImportPanel({
   run,
@@ -103,7 +106,12 @@ export function ImportPanel({
         <Button
           variant="contained"
           disabled={busy || !text.trim()}
-          onClick={() => run(async () => imported(await api.Paste(text)))}
+          onClick={() =>
+            run(async () => {
+              const result = await api.Paste(text);
+              return () => imported(result);
+            })
+          }
         >
           Import text
         </Button>
@@ -271,6 +279,7 @@ export function Gate({ v, run, busy }: { v: View; run: Run; busy: boolean }) {
     <main className="gate">
       <div className="gatepanel">
         <div className="brand">Secure Chat</div>
+        {v.restoreWarning && <p role="alert">{v.restoreWarning}</p>}
         <h1>
           {restore
             ? "Restore your vault"

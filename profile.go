@@ -48,6 +48,11 @@ func profileForVault(dataRoot, file string) (launchProfile, error) {
 	if filepath.Base(file) != "bootstrap" || !vault.HasHeader(dir) {
 		return launchProfile{}, errors.New("choose the bootstrap file inside a Secure Chat vault")
 	}
+	if staged, err := markedRestore(filepath.Dir(dir)); err != nil {
+		return launchProfile{}, err
+	} else if staged {
+		return launchProfile{}, errors.New("finish the restore before opening this vault")
+	}
 	info, err := os.Stat(dir)
 	if err != nil {
 		return launchProfile{}, err

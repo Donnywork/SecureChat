@@ -72,10 +72,19 @@ func init() {
 		if err := os.WriteFile(thumbPath, thumb.Bytes(), 0600); err != nil {
 			panic(err)
 		}
+		releasePicker := make(chan struct{})
+		filePicks := 0
 		d.pickFiles = func(string) ([]string, error) {
-			files := inputFiles
-			inputFiles = []string{thumbPath}
-			return files, nil
+			filePicks++
+			if filePicks == 2 {
+				// Hold an action open so the lock test doesn't depend on CPU speed.
+				<-releasePicker
+			}
+
+			if filePicks == 1 {
+				return inputFiles, nil
+			}
+			return []string{thumbPath}, nil
 		}
 		peer := &Desktop{path: filepath.Join(root, "peer")}
 		if err := peer.Open("Smoke peer", "smoke password", "smoke password", true); err != nil {
@@ -114,6 +123,9 @@ func init() {
 		}
 		smokeReady = func(win *application.WebviewWindow) {
 			runtime := application.Get()
+			runtime.Event.OnMultiple("smoke-release-picker", func(*application.CustomEvent) {
+				close(releasePicker)
+			}, 1)
 			if setSmokeDark != nil {
 				runtime.Event.On("smoke-appearance", func(event *application.CustomEvent) {
 					setSmokeDark(event.Data == "dark")

@@ -6,7 +6,7 @@ import {
   DialogContent,
   DialogActions,
 } from "@mui/material";
-import { api, type Message } from "./api";
+import { api, type Message, type Run } from "./api";
 
 const limit = 128;
 const firstIDs = (messages: Message[]) =>
@@ -27,7 +27,7 @@ export function MessageExport({
   messages: Message[];
   busy: boolean;
   close: () => void;
-  run: (fn: () => Promise<void>) => Promise<void>;
+  run: Run;
   feedback: React.ReactNode;
   tell: (s: string) => void;
 }) {
@@ -48,10 +48,12 @@ export function MessageExport({
           contact,
           selection.map((m) => m.id),
         );
-        close();
-        tell(
-          `Saved ${count} ${count === 1 ? "message" : "messages"} to ${path}`,
-        );
+        return () => {
+          close();
+          tell(
+            `Saved ${count} ${count === 1 ? "message" : "messages"} to ${path}`,
+          );
+        };
       } catch (err) {
         if ((err instanceof Error ? err.message : String(err)) !== "cancelled")
           throw err;

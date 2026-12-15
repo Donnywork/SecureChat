@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -54,6 +55,9 @@ func TestBackupRestore(t *testing.T) {
 		}
 		summary, err := Restore(context.Background(), p, "test password", bytes.NewReader(backup.Bytes()), nil)
 		must(t, err)
+		if summary.Bytes != int64(backup.Len()) {
+			t.Fatalf("restore reports %d bytes for %d-byte backup", summary.Bytes, backup.Len())
+		}
 		if summary.Messages != 2 || !attachments && (summary.Files != 0 || summary.Contacts != 1 || summary.Drafts != 0) || attachments && (summary.Contacts != 2 || summary.Drafts != 1) {
 			t.Fatal(summary)
 		}
@@ -91,6 +95,54 @@ func TestBackupRestore(t *testing.T) {
 			}
 		}
 		restored.Close()
+	}
+}
+
+func TestClearedDrafts(t *testing.T) {
+	owner, peer := person(t, "Owner"), person(t, "Peer")
+	must(t, owner.Accept(peer.Bundle))
+	id := peer.Self.ID
+	checkRows := func(want int) {
+		t.Helper()
+		rows, err := owner.Vault.DB.Query("SELECT body FROM drafts")
+		must(t, err)
+		if len(rows) != want {
+			t.Fatalf("wanted %d draft rows, found %d", want, len(rows))
+		}
+	}
+	must(t, owner.SetText(id, "hello"))
+	must(t, owner.SetText(id, ""))
+	checkRows(0)
+	must(t, owner.Attach(id, "empty", strings.NewReader(""), 0))
+	must(t, owner.SetText(id, "hello"))
+	must(t, owner.SetText(id, ""))
+	checkRows(1)
+	d, err := owner.Draft(id)
+	must(t, err)
+	must(t, owner.RemoveFile(id, 0, d.Files[0].Blob))
+	checkRows(0)
+	// A cleared draft from an older version must also be excluded.
+	raw, err := json.Marshal(Draft{})
+	must(t, err)
+	must(t, owner.Vault.DB.Exec("INSERT INTO drafts VALUES (?,?)", id, raw))
+	for _, retain := range []bool{true, false} {
+		b, summary, err := owner.snapshot(Selection{All: true, Drafts: true}, retain, nil)
+		must(t, err)
+		if summary.Drafts != 0 || len(b.Drafts) != 0 {
+			t.Fatal("backup includes a cleared draft")
+		}
+	}
+}
+
+func TestRestoreIdentityOnlySize(t *testing.T) {
+	owner := person(t, "Owner")
+	var buf bytes.Buffer
+	must(t, owner.Backup(context.Background(), "test password", Selection{}, &buf, nil))
+	want := int64(buf.Len())
+	got, err := Restore(context.Background(), filepath.Join(t.TempDir(), "vault"), "test password", &buf, nil)
+	must(t, err)
+	if got.Files != 0 || got.Bytes != want {
+		t.Fatalf("identity-only restore: %+v, want %d bytes", got, want)
 	}
 }
 

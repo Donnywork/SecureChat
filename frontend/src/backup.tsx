@@ -6,11 +6,12 @@ import {
   type BackupCatalog,
   type BackupFile,
   type Contact,
+  type Run,
   type Selection,
   type Summary,
   type View,
 } from "./api";
-import { RestoreProfile, type Run } from "./dialogs";
+import { RestoreProfile } from "./dialogs";
 
 const fileKey = (f: BackupFile) => f.contact + "/" + f.blob;
 const bytes = (n: number) => n.toLocaleString() + " bytes";
@@ -139,7 +140,7 @@ export function Backup({
     return () => {
       active = false;
     };
-  }, [scope, reload]);
+  }, [scope, reload, v.backupRevision]);
 
   const names = new Map(v.contacts.map((c) => [c.id, contactLabel(c)]));
   const available = useMemo(() => {
@@ -210,7 +211,12 @@ export function Backup({
   const summary =
     estimate?.selection === selection ? estimate.summary : undefined;
   const reviewing =
-    review?.selection === selection ? review.summary : undefined;
+    review?.selection === selection && v.backupReviewed
+      ? review.summary
+      : undefined;
+  useEffect(() => {
+    if (!reviewing) setPass("");
+  }, [reviewing]);
   const changeReview = () => {
     setReview(undefined);
     setPass("");
@@ -254,6 +260,9 @@ export function Backup({
       )}
       {estimateError?.selection === selection && (
         <p role="alert">{estimateError.message}</p>
+      )}
+      {review && !busy && !v.backupReviewed && (
+        <p role="alert">Vault contents changed. Review the selection again.</p>
       )}
       {!reviewing ? (
         <>
@@ -501,7 +510,7 @@ export function Backup({
           disabled={busy || !summary}
           onClick={() =>
             run(async () => {
-              const current = await api.Estimate(selection).catch((err) => {
+              const current = await api.ReviewBackup(selection).catch((err) => {
                 if (String(err).includes("vault contents changed"))
                   setReload((n) => n + 1);
                 throw err;

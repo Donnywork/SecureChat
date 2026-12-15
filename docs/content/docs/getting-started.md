@@ -43,6 +43,8 @@ New vaults follow your system appearance. Choose **Settings → Appearance** to 
 3. Drop the file into Bob’s window. Each message appears separately in Alice’s conversation with **Signature valid**. Use **Save → Choose destination** on an attachment to save a plaintext copy.
 4. Have Bob add and export a reply, then drop it into Alice’s window. Reimporting the same file leaves one copy of each message in the timeline.
 
+After dropping several files, wait for the import to finish and check the attachments before choosing **Add to chat**. To repair missing or damaged incoming attachments, import the original message again. When you save an attachment or export messages to an existing file, the app asks you to confirm replacement.
+
 | Export control | What it selects |
 | --- | --- |
 | **Select unexported** | Outgoing messages you have yet to export. |

@@ -12,6 +12,10 @@ Click your name in the sidebar and open **Backup**. All conversations and availa
 2. In **Attachments**, sort by **Largest first** or **Smallest first** and select individual files. **Preview** opens a local thumbnail for supported JPEG and PNG images up to 4 MiB and four million pixels. Turning off drafts also removes draft-only files from the list.
 3. Choose a save location outside the vault. Click **Review selection** and expand each conversation to check the included files. Enter your current master password and click **Save encrypted backup**. The panel displays the saved path.
 
+For an existing file, check the full path, size, and modification time in the confirmation dialog. Choose **Replace** to overwrite that file or **Cancel** to keep it and pick a different name.
+
+If the vault changes after review, choose **Review selection** again. The app keeps your chosen location. If a file appears or changes at that location before you save, use **Change location…** to pick a new name or confirm which file to replace.
+
 The `.pqbackup` contains your private identity keys. A fresh random key protects the contents with streaming AES-256-GCM and HKDF-SHA-256. Argon2id derives the key that wraps it from the master password used at export (64 MiB, three passes, parallelism four). Store it somewhere you can access if the device is lost. A selected conversation includes the contact keys it needs. Attachments excluded from a backup appear as **Omitted from backup** after restore. Omitting any attachment from an outgoing message also omits its complete encrypted message envelope.
 
 ## Restore into a fresh profile
@@ -19,6 +23,8 @@ The `.pqbackup` contains your private identity keys. A fresh random key protects
 1. Choose **Restore a backup** from **Backup** or the lock screen. Enter an unused profile name, such as `bob-restore`, and click **Continue to restore**. A new window opens. On first launch, choose **Restore a backup** to restore directly into the empty profile.
 2. Enter the master password used when the backup was saved, then choose **Select backup and review**. Pick the `.pqbackup` and check the summary.
 3. Select **Restore into a new vault**. Unlock with the backup password and compare the fingerprints, history, and attachments with the original. Choose one copy for continued use. Restored copies have the same identity and evolve independently.
+
+If a restore is interrupted, reopening the profile removes temporary restore folders marked by the app. Older, unmarked `.restore-` folders may contain a vault that still opens with the backup password. If the app flags one, quit and check the profile folder. Keep the old folder until you have verified a working copy.
 
 ## Lost password or fresh start
 

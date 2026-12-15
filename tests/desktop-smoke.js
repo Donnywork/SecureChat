@@ -1,5 +1,5 @@
 async function desktopSmoke(identity, canChangeAppearance) {
-  const { Call, Events } = await import("/wails/runtime.js");
+  const { Call, Events, getTransport, setTransport } = await import("/wails/runtime.js");
   const api = new Proxy({}, {
     get: (_, method) => (...args) => Call.ByName(`main.Desktop.${method}`, ...args),
   });
@@ -140,12 +140,44 @@ async function desktopSmoke(identity, canChangeAppearance) {
       editor().dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true}));
       await until(() => editor()?.value === "" && [...document.querySelectorAll("article")].some(a => a.textContent.includes(text)), "posted separate message");
     }
-    await api.Lock();
-    await until(() => has("Welcome back"), "lock with queued messages");
+    button("Attach files…").click();
+    await until(() => document.querySelector(".operation-status"), "pending file picker");
+    button("Profile menu").click();
+    await until(() => button("Lock vault"), "lock action during pending operation");
+    button("Lock vault").click();
+    await until(() => has("Welcome back"), "manual lock during pending operation");
+    if (editor() || has("first message") || (await api.State()).phase !== "locked") throw Error("Lock left the vault open");
+    Events.Emit("smoke-release-picker");
+    await until(() => !document.querySelector(".operation-status"), "pending action returned");
     await api.Open("", "smoke password", "", false);
     await api.Select(approval.candidate.id);
     refresh();
     await until(() => document.querySelectorAll("article").length === 3, "persisted messages");
+
+    // Also deliver a successful response from the old session after lock.
+    // A cancelled native picker alone exercises only the error path.
+    const original = getTransport();
+    let finishAttach;
+    const started = new Promise((resolve, reject) => {
+      setTransport({ call: (_, __, ___, args) => {
+        setTransport(original);
+        if (args?.methodName !== "main.Desktop.AttachFiles") {
+          reject(Error("Unexpected call during delayed attachment check"));
+          return Promise.resolve();
+        }
+        return new Promise(finish => { finishAttach = finish; resolve(); });
+      }});
+    });
+    button("Attach files…").click();
+    await started;
+    await api.Lock();
+    await until(() => has("Welcome back"), "locked before successful reply");
+    finishAttach("Attached 0 of 1 · private-file.jpg: unavailable");
+    await api.Open("", "smoke password", "", false);
+    await api.Select(approval.candidate.id);
+    refresh();
+    await until(() => document.querySelectorAll("article").length === 3, "reopened after delayed reply");
+    if (has("private-file.jpg")) throw Error("A previous session displayed a private filename");
     edit("unfinished draft");
     document.querySelector("button.export-action").click();
     await until(() => exportChecks().filter(c => c.checked).length === 3, "three preselected messages");
@@ -207,6 +239,12 @@ async function desktopSmoke(identity, canChangeAppearance) {
     button("Review selection").click();
     await until(() => !document.querySelector(".operation-status") && (button("Save encrypted backup") || document.querySelector(".MuiAlert-standardError")), "finished backup review");
     if (!button("Save encrypted backup")?.disabled) throw Error(`Backup review did not require a password: ${document.querySelector(".MuiAlert-standardError")?.innerText || "no error shown"}`);
+    await api.Text(approval.candidate.id, "edited after review");
+    refresh();
+    await until(() => has("Vault contents changed") && ready() && !button("Save encrypted backup"), "stale backup review");
+    if (!has("smoke.pqbackup")) throw Error("Backup review discarded the chosen destination");
+    button("Review selection").click();
+    await until(() => button("Save encrypted backup") && !document.querySelector(".operation-status"), "updated backup review");
     const detail = document.querySelector(".backup-review-peer");
     detail.querySelector("summary").click();
     if (detail.innerText.includes("first.pqmsg") || !detail.innerText.includes("second.pqmsg") || !detail.innerText.includes("diagram.png")) throw Error("Review differs from selection");
