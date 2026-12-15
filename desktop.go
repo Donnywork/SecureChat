@@ -19,12 +19,17 @@ import (
 type Desktop struct {
 	mu             sync.Mutex
 	ctx            context.Context
+	launchWindow   func(...string) error
+	startRestore   bool
 	path           string
 	dataRoot       string // Exclude all profiles from user-selected export destinations.
 	exchangeDir    string // Shared destination for explicitly exported public identities.
 	identityFolder string // Last folder the user selected in the native folder chooser.
 	backupTarget   saveTarget
 	review         *backupReview
+	portable       bool                       // The vault lock does not cover its parent directory.
+	backupImages   map[string]chat.Attachment // Preview only attachments listed in this session.
+	pickVaultFile  func() (string, error)
 	pickFolder     func(title, directory string) (string, error)
 	pickFiles      func(title string) ([]string, error)
 	saveDialog     func(title, filename string) (string, error)
@@ -66,6 +71,8 @@ type View struct {
 	Approvals      []approval     `json:"approvals"`
 	BackupReviewed bool           `json:"backupReviewed"`
 	RestoreWarning string         `json:"restoreWarning,omitempty"`
+	StartRestore   bool           `json:"startRestore,omitempty"`
+	BackupRevision int64          `json:"backupRevision"`
 }
 
 var errLocked = errors.New("unlock your vault first")
@@ -73,7 +80,9 @@ var errLocked = errors.New("unlock your vault first")
 func (d *Desktop) start(ctx context.Context) {
 	d.ctx = ctx
 	// The profile lock is held before start. Surface cleanup failures at the gate.
-	_ = d.cleanRestores()
+	if !d.portable {
+		_ = d.cleanRestores()
+	}
 	go func() {
 		tick := time.NewTicker(5 * time.Second)
 		defer tick.Stop()
@@ -101,6 +110,7 @@ func (d *Desktop) closeSession() {
 	d.identityFolder = ""
 	d.backupTarget = saveTarget{}
 	d.review = nil
+	d.backupImages = nil
 	d.pending = nil
 	_ = d.discardRestore()
 }
@@ -154,6 +164,7 @@ func (d *Desktop) Open(name, password, confirm string, create bool) error {
 	if len(rows) > 0 {
 		d.minutes, _ = strconv.Atoi(string(rows[0][0]))
 	}
+	d.startRestore = false
 	d.session = c
 	d.last = time.Now()
 	d.pending = nil
@@ -162,17 +173,19 @@ func (d *Desktop) Open(name, password, confirm string, create bool) error {
 func (d *Desktop) State() (View, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	v := View{Phase: "locked", Theme: "light", Minutes: d.minutes}
+	v := View{Phase: "locked", Theme: "system", Minutes: d.minutes}
 	if d.session == nil {
 		v.RestoreWarning = d.restoreWarning
 		if _, err := os.Stat(d.path); errors.Is(err, os.ErrNotExist) {
 			v.Phase = "new"
+			v.StartRestore = d.startRestore
 		}
 		return v, nil
 	}
 	c := d.session
 	v.Phase = "open"
-	v.BackupReviewed = d.review != nil && d.review.changes == c.Vault.DB.TotalChanges()
+	v.BackupRevision = c.Vault.DB.TotalChanges()
+	v.BackupReviewed = d.review != nil && d.review.changes == v.BackupRevision
 	v.Active = d.active
 	v.Self = c.Self
 	var err error
@@ -224,10 +237,19 @@ func (d *Desktop) Password(old, next, confirm string) error {
 }
 func (d *Desktop) Settings(minutes int, theme string) error {
 	return d.with(func(c *chat.Chat) error {
-		if minutes < 0 || minutes > 240 || (theme != "light" && theme != "dark") {
+		if minutes < 0 || minutes > 240 || (theme != "system" && theme != "light" && theme != "dark") {
 			return errors.New("invalid settings")
 		}
-		err := c.Vault.DB.Exec("INSERT OR REPLACE INTO settings VALUES ('minutes',?),('theme',?)", strconv.Itoa(minutes), theme)
+		err := c.Vault.DB.Transaction(func() error {
+			if err := c.Vault.DB.Exec("INSERT OR REPLACE INTO settings VALUES ('minutes',?)", strconv.Itoa(minutes)); err != nil {
+				return err
+			}
+			// An absent override follows the system and keeps backups readable by older releases.
+			if theme == "system" {
+				return c.Vault.DB.Exec("DELETE FROM settings WHERE id='theme'")
+			}
+			return c.Vault.DB.Exec("INSERT OR REPLACE INTO settings VALUES ('theme',?)", theme)
+		})
 		if err == nil {
 			d.minutes = minutes
 		}
@@ -257,7 +279,37 @@ func (d *Desktop) progress() func(int64) {
 		}
 	}
 }
+func (d *Desktop) BackupCatalog(conversations []string) (chat.BackupCatalog, error) {
+	var catalog chat.BackupCatalog
+	err := d.with(func(c *chat.Chat) error {
+		var err error
+		catalog, err = c.BackupCatalog(conversations)
+		if err != nil {
+			return err
+		}
+		d.backupImages = make(map[string]chat.Attachment)
+		for _, f := range catalog.Files {
+			if f.Size <= maxPreviewBytes {
+				d.backupImages[f.Blob] = f.Attachment
+			}
+		}
+		return nil
+	})
+	return catalog, err
+}
+
+// Estimate updates the live size preview without authorizing a save.
 func (d *Desktop) Estimate(s chat.Selection) (chat.Summary, error) {
+	var out chat.Summary
+	err := d.with(func(c *chat.Chat) error {
+		var err error
+		out, err = c.Estimate(s)
+		return err
+	})
+	return out, err
+}
+
+func (d *Desktop) ReviewBackup(s chat.Selection) (chat.Summary, error) {
 	var out chat.Summary
 	err := d.with(func(c *chat.Chat) error {
 		d.review = nil
@@ -265,7 +317,12 @@ func (d *Desktop) Estimate(s chat.Selection) (chat.Summary, error) {
 		out, err = c.Estimate(s)
 		if err == nil {
 			s.Conversations = slices.Clone(s.Conversations)
-			d.review = &backupReview{s, c.Vault.DB.TotalChanges()}
+			s.PickedFiles = slices.Clone(s.PickedFiles)
+			if s.Revision != nil {
+				revision := out.Revision
+				s.Revision = &revision
+			}
+			d.review = &backupReview{s, out.Revision}
 		}
 		return err
 	})
@@ -312,7 +369,7 @@ func (d *Desktop) ReviewRestore(password string) (chat.Summary, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var out chat.Summary
-	if _, err := os.Lstat(d.path); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(d.path); d.portable || !errors.Is(err, os.ErrNotExist) {
 		return out, errors.New("restore requires a new vault")
 	}
 	d.closeSession()
@@ -359,5 +416,6 @@ func (d *Desktop) FinishRestore(accept bool) error {
 	}
 	// Publication succeeded. A cleanup warning must not suggest retrying it.
 	_ = d.discardRestore()
+	d.startRestore = false
 	return nil
 }

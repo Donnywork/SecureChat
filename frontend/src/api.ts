@@ -33,6 +33,7 @@ export interface Message {
   files: Attachment[] | null;
 }
 export interface View {
+  startRestore?: boolean;
   phase: "new" | "locked" | "open";
   self: Contact;
   contacts: Contact[];
@@ -40,9 +41,10 @@ export interface View {
   draft: { text: string; files: Attachment[] | null };
   active: string;
   minutes: number;
-  theme: "light" | "dark";
+  theme: "system" | "light" | "dark";
   approvals: { token: string; candidate: Contact }[] | null;
   backupReviewed: boolean;
+  backupRevision: number;
   restoreWarning?: string;
 }
 export interface Selection {
@@ -50,10 +52,25 @@ export interface Selection {
   all: boolean;
   conversations: string[];
   attachments: boolean;
+  pickedFiles: { contact: string; blob: string }[];
+  revision?: number;
   drafts: boolean;
   settings: boolean;
 }
+export interface BackupFile extends Attachment {
+  contact: string;
+  draft: boolean;
+}
+export interface BackupCatalog {
+  revision: number;
+  files: BackupFile[] | null;
+  conversationBytes: Record<string, number>;
+  unknownSizes?: Record<string, boolean>;
+}
 export interface Summary {
+  attachments: number;
+  revision: number;
+  conversationBytes?: Record<string, number>;
   name: string;
   contacts: number;
   messages: number;
@@ -69,6 +86,8 @@ interface API {
     confirm: string,
     create: boolean,
   ): Promise<void>;
+  ChooseVault(): Promise<void>;
+  StartRestore(profile: string): Promise<void>;
   Lock(): Promise<void>;
   Activity(): Promise<void>;
   Select(id: string): Promise<void>;
@@ -78,7 +97,10 @@ interface API {
   Password(old: string, next: string, confirm: string): Promise<void>;
   Settings(minutes: number, theme: string): Promise<void>;
   Cancel(): Promise<void>;
+  BackupCatalog(conversations: string[] | null): Promise<BackupCatalog>;
+  BackupThumbnail(blob: string): Promise<string>;
   Estimate(s: Selection): Promise<Summary>;
+  ReviewBackup(s: Selection): Promise<Summary>;
   ChooseBackupDestination(): Promise<string>;
   Backup(password: string, s: Selection, destination: string): Promise<void>;
   ReviewRestore(password: string): Promise<Summary>;
@@ -103,6 +125,8 @@ function bind<K extends keyof API>(method: K) {
 export const api: API = {
   State: bind("State"),
   Open: bind("Open"),
+  ChooseVault: bind("ChooseVault"),
+  StartRestore: bind("StartRestore"),
   Lock: bind("Lock"),
   Activity: bind("Activity"),
   Select: bind("Select"),
@@ -112,7 +136,10 @@ export const api: API = {
   Password: bind("Password"),
   Settings: bind("Settings"),
   Cancel: bind("Cancel"),
+  BackupCatalog: bind("BackupCatalog"),
+  BackupThumbnail: bind("BackupThumbnail"),
   Estimate: bind("Estimate"),
+  ReviewBackup: bind("ReviewBackup"),
   ChooseBackupDestination: bind("ChooseBackupDestination"),
   Backup: bind("Backup"),
   ReviewRestore: bind("ReviewRestore"),

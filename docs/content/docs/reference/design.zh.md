@@ -22,9 +22,9 @@ Bob 离线时，Alice 也可以把消息加入对话。此时她的保险库里�
 
 ## 备份保留身份，历史记录按需选择
 
-每份备份都保存所有者的身份和私钥，恢复后的保险库仍能解密发给原身份的新消息。如果 Bob 备份对话时排除附件，快照也会移除含这些附件的已缓存发出消息包。恢复后仍可阅读正文。重新导入原来收到的消息可以修复缺失或损坏的附件，时间线上只保留一条记录。[备份内容选择](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/backup.go#L88) · [备份恢复测试](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/backup_test.go)
+每份备份都保存所有者的身份和私钥，恢复后的保险库仍能解密发给原身份的新消息。如果 Bob 备份对话时排除附件，快照也会移除含这些附件的已缓存发出消息包。恢复后仍可阅读正文。重新导入原来收到的消息可以修复缺失或损坏的附件，时间线上只保留一条记录。[备份内容选择](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/backup.go#L108) · [备份恢复测试](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/backup_test.go)
 
-恢复时，应用先构建一个加密的临时保险库。验证完整个备份流后才显示摘要，用户确认后才将临时保险库移到尚未使用的目标位置。此时原配置与恢复出的配置拥有相同身份，此后各自保存新的聊天记录。[恢复流程](https://github.com/Donnywork/SecureChat/blob/main/desktop.go#L311) · [恢复操作指南](../backup.md)
+恢复时，应用先构建一个加密的临时保险库。验证完整个备份流后才显示摘要，用户确认后才将临时保险库移到尚未使用的目标位置。此时原配置与恢复出的配置拥有相同身份，此后各自保存新的聊天记录。[恢复流程](https://github.com/Donnywork/SecureChat/blob/main/desktop.go#L368) · [恢复操作指南](../backup.md)
 
 ## 导出操作归属于打开对话框的会话
 

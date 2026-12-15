@@ -8,6 +8,13 @@ package main
 #include <stdatomic.h>
 static atomic_bool sawPicker;
 
+// Set appearance only in this smoke process so WebKit delivers a real media-query change.
+static void setSmokeAppearance(bool dark) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSApp.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    });
+}
+
 // Only act on a visible save panel or folder chooser belonging to this test process.
 static void cancelPickerWhenVisible(bool folder, int attempts) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
@@ -40,6 +47,7 @@ import (
 )
 
 func init() {
+	setSmokeDark = func(dark bool) { C.setSmokeAppearance(C.bool(dark)) }
 	cancelSmokeFolder = func(title, directory string) (string, error) {
 		C.watchPicker(true)
 		path, err := openFolder(title, directory)

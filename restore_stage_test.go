@@ -14,7 +14,7 @@ func TestInterruptedRestoreCleanup(t *testing.T) {
 	const password = "test password"
 	file := filepath.Join(t.TempDir(), "backup")
 	source := backupDesktop(t, "Owner", file)
-	if _, err := source.Estimate(chat.Selection{}); err != nil {
+	if _, err := source.ReviewBackup(chat.Selection{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := source.Backup(password, chat.Selection{}, file); err != nil {
@@ -33,6 +33,15 @@ func TestInterruptedRestoreCleanup(t *testing.T) {
 	stage := filepath.Dir(interrupted.staging)
 	if _, err := os.Stat(filepath.Join(interrupted.staging, "bootstrap")); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := profileForVault(root, filepath.Join(interrupted.staging, "bootstrap")); err == nil {
+		t.Fatal("accepted an unconfirmed restore as a portable vault")
+	}
+	// A portable vault in this folder has its own lock, not the profile lock.
+	portable := &Desktop{path: filepath.Join(root, "moved"), portable: true}
+	portable.start(t.Context())
+	if _, err := os.Stat(stage); err != nil {
+		t.Fatal("opening a portable vault disturbed another profile's restore", err)
 	}
 	// Simulate restarting before confirming the restore or running shutdown.
 	d := profile()

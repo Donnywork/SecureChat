@@ -34,7 +34,7 @@ func TestBackupDestinationConflict(t *testing.T) {
 	second := backupDesktop(t, "Second", path)
 	s := chat.Selection{All: true}
 	for _, d := range []*Desktop{first, second} {
-		if _, err := d.Estimate(s); err != nil {
+		if _, err := d.ReviewBackup(s); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -67,7 +67,7 @@ func TestBackupRequiresCurrentReview(t *testing.T) {
 	s := chat.Selection{All: true, Drafts: true, Attachments: true}
 	review := func() {
 		t.Helper()
-		if _, err := d.Estimate(s); err != nil {
+		if _, err := d.ReviewBackup(s); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -79,6 +79,9 @@ func TestBackupRequiresCurrentReview(t *testing.T) {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatal("unexpected backup on disk", err)
 		}
+	}
+	if _, err := d.Estimate(s); err != nil {
+		t.Fatal(err)
 	}
 	reject(s)
 	review()
@@ -93,6 +96,17 @@ func TestBackupRequiresCurrentReview(t *testing.T) {
 		t.Fatal("drop did not invalidate the review", err)
 	}
 	reject(s)
+	catalog, err := d.BackupCatalog(nil)
+	if err != nil || len(catalog.Files) != 1 {
+		t.Fatal("missing dropped file", err)
+	}
+	s.PickedFiles = []chat.FileChoice{{Contact: peer.Self.ID, Blob: catalog.Files[0].Blob}}
+	s.Revision = &catalog.Revision
+	review()
+	s.PickedFiles[0].Blob = ""
+	reject(s)
+	s.PickedFiles = nil
+	s.Revision = nil
 	if err := d.Text(peer.Self.ID, "one"); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +148,7 @@ func TestReplaceBackupRequiresApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := chat.Selection{All: true}
-	if _, err := d.Estimate(s); err != nil {
+	if _, err := d.ReviewBackup(s); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(existing, []byte("changed"), 0600); err != nil {
@@ -163,7 +177,7 @@ func TestBackupRejectsReplacedFolder(t *testing.T) {
 	path := filepath.Join(dir, "backup")
 	d := backupDesktop(t, "Owner", path)
 	s := chat.Selection{All: true}
-	if _, err := d.Estimate(s); err != nil {
+	if _, err := d.ReviewBackup(s); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(dir, dir+".old"); err != nil {

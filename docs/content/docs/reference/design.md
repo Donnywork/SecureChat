@@ -22,9 +22,9 @@ Encrypted attachment files are written before the database commits their referen
 
 ## A backup preserves one identity and a selection of its history
 
-Every backup carries the owner’s identity and private keys so the restored vault can decrypt future messages addressed to the same person. If Bob backs up a conversation while excluding attachments, the snapshot also drops any cached outgoing envelope containing those bytes. Bob can still read the restored text. Reimporting an original incoming message can repair missing or damaged attachments without adding another timeline entry. [Backup selection](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/backup.go#L88) · [Backup and restore tests](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/backup_test.go)
+Every backup carries the owner’s identity and private keys so the restored vault can decrypt future messages addressed to the same person. If Bob backs up a conversation while excluding attachments, the snapshot also drops any cached outgoing envelope containing those bytes. Bob can still read the restored text. Reimporting an original incoming message can repair missing or damaged attachments without adding another timeline entry. [Backup selection](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/backup.go#L108) · [Backup and restore tests](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/backup_test.go)
 
-Restore builds an encrypted staging vault and authenticates the archive through its end before showing the summary. Confirmation publishes the staged vault to an unused destination. The original and restored profiles now hold the same identity, and each keeps its own subsequent history. [Restore workflow](https://github.com/Donnywork/SecureChat/blob/main/desktop.go#L311) · [Recovery guide](../backup.md)
+Restore builds an encrypted staging vault and authenticates the archive through its end before showing the summary. Confirmation publishes the staged vault to an unused destination. The original and restored profiles now hold the same identity, and each keeps its own subsequent history. [Restore workflow](https://github.com/Donnywork/SecureChat/blob/main/desktop.go#L368) · [Recovery guide](../backup.md)
 
 ## An export belongs to the vault session that opened it
 

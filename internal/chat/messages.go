@@ -207,7 +207,7 @@ func (c *Chat) attachmentIntact(id string, original []byte) (bool, error) {
 	if id == "" {
 		return false, nil
 	}
-	if _, err := c.Vault.BlobSize(id); err != nil {
+	if _, err := c.Vault.StoredBlobSize(id); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
