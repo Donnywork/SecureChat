@@ -39,6 +39,8 @@ Start-Process -FilePath $app -ArgumentList '--profile','bob'
 3. Bob 把文件拖入自己的窗口。每条消息分别出现在与 Alice 的对话中，并显示 **Signature valid**。在附件上点击 **Save → Choose destination** 可以另存明文副本。
 4. Bob 添加并导出回复，Alice 将回复文件拖进自己的窗口。重复导入同一文件，时间线中只保留一份。
 
+拖入多个文件时，请等导入完成并核对附件，再点击 **Add to chat**。如果收到的附件丢失或损坏，可以重新导入原消息来修复它。保存附件或导出消息时，如果目标文件已存在，应用会请你确认是否替换。
+
 | 导出按钮 | 操作结果 |
 | --- | --- |
 | **Select unexported** | 勾选尚未导出的发出消息。 |

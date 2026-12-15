@@ -207,3 +207,45 @@ func TestConversationExchange(t *testing.T) {
 		t.Fatal("accepted blocked sender")
 	}
 }
+
+func TestReimportRepairsDamagedAttachment(t *testing.T) {
+	a, b := person(t, "Sender"), person(t, "Recipient")
+	must(t, a.Accept(b.Bundle))
+	must(t, b.Accept(a.Bundle))
+	packet := send(t, a, b, "repair")
+	_, err := b.Receive(packet)
+	must(t, err)
+	for _, damage := range []string{"truncated", "modified", "wrong contents"} {
+		t.Run(damage, func(t *testing.T) {
+			messages, err := b.Messages(a.Self.ID)
+			must(t, err)
+			id := messages[0].Files[0].Blob
+			path := filepath.Join(b.Vault.Dir, "files", id)
+			switch damage {
+			case "truncated":
+				must(t, os.Truncate(path, 0))
+			case "modified":
+				data, err := os.ReadFile(path)
+				must(t, err)
+				data[len(data)-1] ^= 1
+				must(t, os.WriteFile(path, data, 0600))
+			case "wrong contents":
+				_, err := b.Vault.RestoreBlob(id, bytes.NewReader([]byte{1, 2}))
+				must(t, err)
+			}
+			result, err := b.Receive(packet)
+			must(t, err)
+			after, err := b.Messages(a.Self.ID)
+			must(t, err)
+			if len(after) != 1 || result.Status != "Attachments restored" || after[0].Files[0].Blob == id {
+				t.Fatal("damaged attachment not repaired", result.Status)
+			}
+			var got bytes.Buffer
+			must(t, b.Vault.ReadBlob(after[0].Files[0].Blob, &got))
+			if !bytes.Equal(got.Bytes(), []byte{0, 255}) {
+				t.Fatal("incorrect recovered bytes")
+			}
+		})
+	}
+	must(t, b.Backup(t.Context(), "test password", Selection{All: true, Attachments: true}, io.Discard, nil))
+}

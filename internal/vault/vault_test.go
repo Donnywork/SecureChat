@@ -2,10 +2,12 @@ package vault
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -86,8 +88,8 @@ func TestSaveSelected(t *testing.T) {
 		return err
 	}
 	// Another profile publishes first while our backup is still streaming.
-	err := SaveSelected(path, nil, func(w io.Writer) error {
-		if err := SaveSelected(path, nil, func(other io.Writer) error {
+	err := SaveSelected(t.Context(), path, nil, nil, func(w io.Writer) error {
+		if err := SaveSelected(t.Context(), path, nil, nil, func(other io.Writer) error {
 			_, err := io.WriteString(other, "first")
 			return err
 		}); err != nil {
@@ -126,12 +128,12 @@ func TestSaveSelected(t *testing.T) {
 	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveSelected(path, selected, write); err == nil {
+	if err := SaveSelected(t.Context(), path, nil, selected, write); err == nil {
 		t.Fatal("overwrote a modified file")
 	}
 	check("changed")
 	selected = selectFile()
-	if err := SaveSelected(path, selected, write); err != nil {
+	if err := SaveSelected(t.Context(), path, nil, selected, write); err != nil {
 		t.Fatal(err)
 	}
 	check("new backup")
@@ -144,7 +146,7 @@ func TestSaveSelected(t *testing.T) {
 	results := make(chan error, 2)
 	for range 2 {
 		go func() {
-			results <- SaveSelected(path, selected, func(w io.Writer) error {
+			results <- SaveSelected(t.Context(), path, nil, selected, func(w io.Writer) error {
 				err := write(w)
 				ready.Done()
 				ready.Wait()
@@ -157,4 +159,64 @@ func TestSaveSelected(t *testing.T) {
 		t.Fatalf("expected exactly one replacement, got %v, %v", first, second)
 	}
 	check("new backup")
+}
+
+func TestSaveSelectedCancelBeforeCommit(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	var selected os.FileInfo
+	for _, exists := range []bool{false, true} {
+		if exists {
+			if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			selected, err = os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		err := SaveSelected(ctx, path, nil, selected, func(w io.Writer) error {
+			_, err := io.WriteString(w, "new")
+			cancel()
+			return err
+		})
+		cancel()
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("commit returned %v after cancellation", err)
+		}
+		b, err := os.ReadFile(path)
+		if exists && (err != nil || string(b) != "keep") || !exists && !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("cancelled save changed destination: %q %v", b, err)
+		}
+	}
+}
+
+func TestMovedFolderDuringSave(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "selected")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	err := SaveSelected(t.Context(), filepath.Join(dir, "out"), nil, nil, func(w io.Writer) error {
+		if err := os.Rename(dir, dir+".old"); err != nil {
+			if errors.Is(err, os.ErrPermission) || runtime.GOOS == "windows" {
+				t.Skip("open folder cannot be moved on this system")
+			}
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		_, err := io.WriteString(w, "sample")
+		return err
+	})
+	if err == nil {
+		t.Fatal("published in a replaced directory")
+	}
+	for _, folder := range []string{dir, dir + ".old"} {
+		if entries, err := os.ReadDir(folder); err != nil || len(entries) != 0 {
+			t.Fatal("unexpected output", entries, err)
+		}
+	}
 }

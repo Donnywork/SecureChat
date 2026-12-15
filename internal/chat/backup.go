@@ -156,6 +156,9 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 		if err := decode(r[5], &m); err != nil {
 			return err
 		}
+		if !storedTime(m.Created) || m.Created != string(r[3]) {
+			return errors.New("a selected conversation contains a message timestamp that cannot be restored")
+		}
 		if err := include(m.Files); err != nil {
 			return err
 		}
@@ -320,7 +323,10 @@ func (c *Chat) Backup(ctx context.Context, password string, s Selection, out io.
 		if err = t.Close(); err != nil {
 			return err
 		}
-		return ew.Close()
+		if err := ew.Close(); err != nil {
+			return err
+		}
+		return ctx.Err()
 	})
 }
 

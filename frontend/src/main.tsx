@@ -28,7 +28,7 @@ import {
   ShieldQuestionMark,
 } from "lucide-react";
 import "./style.css";
-import { api, size, type Contact, type View } from "./api";
+import { api, size, type Contact, type Run, type View } from "./api";
 import { Backup, Fingerprints, Gate, ImportPanel, Settings } from "./dialogs";
 import { IdentityPanel } from "./identity";
 import { MessageExport } from "./message-export";
@@ -136,10 +136,7 @@ function App() {
       void refresh().catch((e) => setFailure(String(e)));
     }
   };
-  const run = async (
-    fn: (saveError: string | null) => Promise<unknown>,
-    canCancel = false,
-  ) => {
+  const run: Run = async (fn, canCancel = false) => {
     if (running.current || locking.current) return;
     const action = Symbol();
     running.current = action;
@@ -150,7 +147,8 @@ function App() {
     try {
       const saveError = await pendingSave.current;
       if (running.current !== action) return;
-      await fn(saveError);
+      const apply = await fn(saveError);
+      if (running.current === action) apply?.();
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       if (running.current === action && message !== "cancelled")
@@ -279,9 +277,11 @@ function App() {
           "Correct or discard the unsaved edit before switching conversations.",
         );
       await api.Select(id);
-      dirty.current = false;
-      open("");
-      inspect(undefined);
+      return () => {
+        dirty.current = false;
+        open("");
+        inspect(undefined);
+      };
     });
   const edit = (s: string) => {
     if (!v) return;
@@ -308,10 +308,12 @@ function App() {
     void run(async (saveError) => {
       if (postingEdit && saveError !== null) throw saveError;
       await api.Post(v.active);
-      follow.current = true;
-      composerInput.current?.focus();
-      if (pendingSave.current === save && saveError === null)
-        dirty.current = false;
+      return () => {
+        follow.current = true;
+        composerInput.current?.focus();
+        if (pendingSave.current === save && saveError === null)
+          dirty.current = false;
+      };
     });
   };
   const close = () => {
@@ -525,9 +527,12 @@ function App() {
                                         <Button
                                           size="small"
                                           onClick={() =>
-                                            run(async () =>
-                                              image(await api.Preview(f.blob)),
-                                            )
+                                            run(async () => {
+                                              const uri = await api.Preview(
+                                                f.blob,
+                                              );
+                                              return () => image(uri);
+                                            })
                                           }
                                         >
                                           Preview
@@ -612,7 +617,7 @@ function App() {
                         onClick={() =>
                           run(async () => {
                             const report = await api.AttachFiles(v.active);
-                            if (report) tell(report);
+                            if (report) return () => tell(report);
                           })
                         }
                       >
@@ -791,7 +796,7 @@ function App() {
                             contact.sign_fp,
                             contact.kem_fp,
                           );
-                          inspect(undefined);
+                          return () => inspect(undefined);
                         })
                       }
                     >

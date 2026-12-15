@@ -1,5 +1,12 @@
 import { Call } from "@wailsio/runtime";
 
+// Return a callback for changes to the shared UI after an asynchronous call.
+// Locking invalidates the action before its result can be applied.
+export type Run = (
+  action: (saveError: string | null) => Promise<void | (() => void)>,
+  cancellable?: boolean,
+) => Promise<void>;
+
 export interface Contact {
   id: string;
   name: string;
@@ -36,6 +43,7 @@ export interface View {
   theme: "light" | "dark";
   approvals: { token: string; candidate: Contact }[] | null;
   backupReviewed: boolean;
+  restoreWarning?: string;
 }
 export interface Selection {
   contacts: boolean;

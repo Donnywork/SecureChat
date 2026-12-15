@@ -109,3 +109,75 @@ func TestBackupRequiresCurrentReview(t *testing.T) {
 		t.Fatal("could not retry the reviewed save", err)
 	}
 }
+
+func TestReplaceBackupRequiresApproval(t *testing.T) {
+	dir := t.TempDir()
+	newPath, existing := filepath.Join(dir, "new"), filepath.Join(dir, "existing")
+	d := backupDesktop(t, "Owner", newPath)
+	if err := os.WriteFile(existing, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d.saveDialog = func(string, string) (string, error) { return existing, nil }
+	approve := false
+	d.confirmReplace = func(path string, file os.FileInfo) bool {
+		if path != existing || file.Size() != 3 || !d.mu.TryLock() {
+			t.Fatal("wrong file or blocked vault during confirmation")
+		}
+		d.mu.Unlock()
+		return approve
+	}
+	if _, err := d.ChooseBackupDestination(); err != errCancel || d.backupTarget.path != newPath {
+		t.Fatal("cancellation lost the previous destination", err)
+	}
+	approve = true
+	if _, err := d.ChooseBackupDestination(); err != nil {
+		t.Fatal(err)
+	}
+	s := chat.Selection{All: true}
+	if _, err := d.Estimate(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(existing, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Backup("test password", s, existing); err == nil {
+		t.Fatal("approval transferred to changed contents")
+	}
+	if b, err := os.ReadFile(existing); err != nil || string(b) != "changed" {
+		t.Fatal("changed file was lost", err)
+	}
+	d.confirmReplace = func(string, os.FileInfo) bool { return true }
+	if _, err := d.ChooseBackupDestination(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Backup("test password", s, existing); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBackupRejectsReplacedFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "selected")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "backup")
+	d := backupDesktop(t, "Owner", path)
+	s := chat.Selection{All: true}
+	if _, err := d.Estimate(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Backup("test password", s, path); err == nil {
+		t.Fatal("wrote into a replacement folder")
+	}
+	for _, folder := range []string{dir, dir + ".old"} {
+		if entries, err := os.ReadDir(folder); err != nil || len(entries) != 0 {
+			t.Fatal("unexpected output", entries, err)
+		}
+	}
+}

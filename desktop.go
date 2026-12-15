@@ -20,24 +20,26 @@ type Desktop struct {
 	mu             sync.Mutex
 	ctx            context.Context
 	path           string
-	dataRoot       string      // Exclude all profiles from user-selected export destinations.
-	exchangeDir    string      // Shared destination for explicitly exported public identities.
-	identityFolder string      // Last folder the user selected in the native folder chooser.
-	backupPath     string      // Backup destination selected for the current session.
-	backupFile     os.FileInfo // Existing file the user selected for replacement, if any.
+	dataRoot       string // Exclude all profiles from user-selected export destinations.
+	exchangeDir    string // Shared destination for explicitly exported public identities.
+	identityFolder string // Last folder the user selected in the native folder chooser.
+	backupTarget   saveTarget
 	review         *backupReview
 	pickFolder     func(title, directory string) (string, error)
 	pickFiles      func(title string) ([]string, error)
 	saveDialog     func(title, filename string) (string, error)
+	confirmReplace func(path string, file os.FileInfo) bool
 	pickFile       func(title string) (string, error)
 	copyText       func(string) bool
 	emit           func(string, ...any) bool
 	session        *chat.Chat
 	active         string
+	imports        map[importTarget]int
 	last           time.Time
 	minutes        int
 	pending        []approval
 	staging        string
+	restoreWarning string
 	jobMu          sync.Mutex
 	cancel         context.CancelFunc
 }
@@ -63,12 +65,15 @@ type View struct {
 	Theme          string         `json:"theme"`
 	Approvals      []approval     `json:"approvals"`
 	BackupReviewed bool           `json:"backupReviewed"`
+	RestoreWarning string         `json:"restoreWarning,omitempty"`
 }
 
 var errLocked = errors.New("unlock your vault first")
 
 func (d *Desktop) start(ctx context.Context) {
 	d.ctx = ctx
+	// The profile lock is held before start. Surface cleanup failures at the gate.
+	_ = d.cleanRestores()
 	go func() {
 		tick := time.NewTicker(5 * time.Second)
 		defer tick.Stop()
@@ -94,14 +99,10 @@ func (d *Desktop) closeSession() {
 	}
 	d.active = ""
 	d.identityFolder = ""
-	d.backupPath = ""
-	d.backupFile = nil
+	d.backupTarget = saveTarget{}
 	d.review = nil
 	d.pending = nil
-	if d.staging != "" {
-		os.RemoveAll(d.staging)
-		d.staging = ""
-	}
+	_ = d.discardRestore()
 }
 func (d *Desktop) Lock() {
 	d.Cancel()
@@ -163,6 +164,7 @@ func (d *Desktop) State() (View, error) {
 	defer d.mu.Unlock()
 	v := View{Phase: "locked", Theme: "light", Minutes: d.minutes}
 	if d.session == nil {
+		v.RestoreWarning = d.restoreWarning
 		if _, err := os.Stat(d.path); errors.Is(err, os.ErrNotExist) {
 			v.Phase = "new"
 		}
@@ -272,25 +274,12 @@ func (d *Desktop) Estimate(s chat.Selection) (chat.Summary, error) {
 func (d *Desktop) ChooseBackupDestination() (string, error) {
 	var destination string
 	err := d.with(func(_ *chat.Chat) error {
-		path, err := d.savePath("Choose backup save location", "backup-"+time.Now().Format("2006-01-02")+".pqbackup")
+		target, err := d.chooseSave("Choose backup save location", "backup-"+time.Now().Format("2006-01-02")+".pqbackup")
 		if err != nil {
 			return err
 		}
-		if _, err := exportDirectory(d.dataRoot, path); err != nil {
-			return err
-		}
-		// Capture the file ID now. Windows path-based stats can defer the
-		// identity lookup until os.SameFile is called at publication time.
-		f, file, err := openRegularFile(path)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if f != nil {
-			f.Close()
-		}
-		d.backupPath = path
-		d.backupFile = file
-		destination = path
+		d.backupTarget = target
+		destination = target.path
 		return nil
 	})
 	return destination, err
@@ -298,7 +287,7 @@ func (d *Desktop) ChooseBackupDestination() (string, error) {
 
 func (d *Desktop) Backup(password string, s chat.Selection, destination string) error {
 	return d.with(func(c *chat.Chat) error {
-		if destination == "" || destination != d.backupPath {
+		if destination == "" || destination != d.backupTarget.path {
 			return errors.New("choose a backup save location first")
 		}
 		// Hold the session mutex from this check through the snapshot. A drop
@@ -307,19 +296,14 @@ func (d *Desktop) Backup(password string, s chat.Selection, destination string) 
 			d.review = nil
 			return errors.New("review the current backup selection before saving")
 		}
-		dir, err := exportDirectory(d.dataRoot, destination)
-		if err != nil {
-			return err
-		}
 		ctx, end := d.job()
 		defer end()
-		if err := vault.SaveSelected(filepath.Join(dir, filepath.Base(destination)), d.backupFile, func(w io.Writer) error {
+		if err := d.backupTarget.save(ctx, d.dataRoot, func(w io.Writer) error {
 			return c.Backup(ctx, password, s, w, d.progress())
 		}); err != nil {
 			return err
 		}
-		d.backupPath = ""
-		d.backupFile = nil
+		d.backupTarget = saveTarget{}
 		d.review = nil
 		return nil
 	})
@@ -332,6 +316,9 @@ func (d *Desktop) ReviewRestore(password string) (chat.Summary, error) {
 		return out, errors.New("restore requires a new vault")
 	}
 	d.closeSession()
+	if err := d.cleanRestores(); err != nil {
+		return out, errors.New(cleanupWarning)
+	}
 	file, err := d.pickFile("Open encrypted backup")
 	if err != nil || file == "" {
 		return out, err
@@ -343,10 +330,15 @@ func (d *Desktop) ReviewRestore(password string) (chat.Summary, error) {
 	defer f.Close()
 	ctx, end := d.job()
 	defer end()
-	d.staging = filepath.Join(filepath.Dir(d.path), ".restore-"+vault.RandomID())
+	d.staging, err = newRestoreStage(filepath.Dir(d.path))
+	if err != nil {
+		return out, err
+	}
 	out, err = chat.Restore(ctx, d.staging, password, f, d.progress())
 	if err != nil {
-		d.closeSession()
+		if cleanupErr := d.discardRestore(); cleanupErr != nil {
+			err = errors.Join(err, cleanupErr)
+		}
 	}
 	return out, err
 }
@@ -354,8 +346,7 @@ func (d *Desktop) FinishRestore(accept bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if !accept {
-		d.closeSession()
-		return nil
+		return d.discardRestore()
 	}
 	if d.staging == "" {
 		return errors.New("review a backup first")
@@ -366,6 +357,7 @@ func (d *Desktop) FinishRestore(accept bool) error {
 	if err := vault.PublishVault(d.staging, d.path); err != nil {
 		return err
 	}
-	d.staging = ""
+	// Publication succeeded. A cleanup warning must not suggest retrying it.
+	_ = d.discardRestore()
 	return nil
 }

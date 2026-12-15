@@ -329,3 +329,98 @@ func TestSaveDialogCanOutliveSession(t *testing.T) {
 		t.Fatal("stale dialog published a backup", err)
 	}
 }
+
+func TestExportChecksChosenFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "export")
+	d := backupDesktop(t, "Owner", path)
+	peer := backupDesktop(t, "Peer", path).session
+	id := peer.Self.ID
+	if err := d.session.Accept(peer.Bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Select(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.session.Attach(id, "document", bytes.NewBufferString("doc"), 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Post(id); err != nil {
+		t.Fatal(err)
+	}
+	list, err := d.session.Messages(id)
+	if err != nil || len(list) != 1 {
+		t.Fatal("missing message", err)
+	}
+	// Another profile takes the chosen name while the writer is streaming.
+	err = d.backupTarget.save(t.Context(), d.dataRoot, func(w io.Writer) error {
+		return os.WriteFile(path, []byte("other"), 0600)
+	})
+	if err == nil {
+		t.Fatal("replaced a file that appeared after selection")
+	}
+	for _, save := range []func() error{
+		func() error { return d.SaveAttachment(list[0].Files[0].Blob) },
+		func() error { _, err := d.ExportSelection(id, []string{list[0].ID}); return err },
+	} {
+		d.confirmReplace = func(string, os.FileInfo) bool { return false }
+		if err := save(); err != errCancel {
+			t.Fatal("missing replacement confirmation", err)
+		}
+		d.confirmReplace = func(string, os.FileInfo) bool {
+			if err := os.WriteFile(path, []byte("changed again"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			return true
+		}
+		if err := save(); err == nil {
+			t.Fatal("export overwrote a changed file")
+		}
+		if b, err := os.ReadFile(path); err != nil || string(b) != "changed again" {
+			t.Fatal("lost intervening file", err)
+		}
+		d.confirmReplace = func(string, os.FileInfo) bool { return true }
+		if err := save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPostWaitsForAllDropsOnDraft(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "input")
+	d := backupDesktop(t, "Owner", path)
+	peer := backupDesktop(t, "Peer", path).session
+	id := peer.Self.ID
+	if err := d.session.Accept(peer.Bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Select(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Text(id, "whole batch"); err != nil {
+		t.Fatal(err)
+	}
+	target := d.captureImport()
+	first, second := d.beginImport(target), d.beginImport(target)
+	attach := func(name string) {
+		t.Helper()
+		if err := d.session.Attach(id, name, bytes.NewReader(nil), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	attach("first")
+	first()
+	if err := d.Post(id); err == nil {
+		t.Fatal("posted before both drops finished")
+	}
+	attach("second")
+	second()
+	other := d.beginImport(importTarget{session: peer, contact: id})
+	defer other()
+	if err := d.Post(id); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := d.session.Messages(id)
+	if err != nil || len(messages) != 1 || len(messages[0].Files) != 2 || messages[0].Text != "whole batch" {
+		t.Fatal("drop split across two drafts", err)
+	}
+}

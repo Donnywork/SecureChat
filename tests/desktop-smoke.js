@@ -1,5 +1,5 @@
 async function desktopSmoke(identity) {
-  const { Call, Events } = await import("/wails/runtime.js");
+  const { Call, Events, getTransport, setTransport } = await import("/wails/runtime.js");
   const api = new Proxy({}, {
     get: (_, method) => (...args) => Call.ByName(`main.Desktop.${method}`, ...args),
   });
@@ -115,6 +115,31 @@ async function desktopSmoke(identity) {
     await api.Select(approval.candidate.id);
     refresh();
     await until(() => document.querySelectorAll("article").length === 3, "persisted messages");
+
+    // Also deliver a successful response from the old session after lock.
+    // A cancelled native picker alone exercises only the error path.
+    const original = getTransport();
+    let finishAttach;
+    const started = new Promise((resolve, reject) => {
+      setTransport({ call: (_, __, ___, args) => {
+        setTransport(original);
+        if (args?.methodName !== "main.Desktop.AttachFiles") {
+          reject(Error("Unexpected call during delayed attachment check"));
+          return Promise.resolve();
+        }
+        return new Promise(finish => { finishAttach = finish; resolve(); });
+      }});
+    });
+    button("Attach files…").click();
+    await started;
+    await api.Lock();
+    await until(() => has("Welcome back"), "locked before successful reply");
+    finishAttach("Attached 0 of 1 · private-file.jpg: unavailable");
+    await api.Open("", "smoke password", "", false);
+    await api.Select(approval.candidate.id);
+    refresh();
+    await until(() => document.querySelectorAll("article").length === 3, "reopened after delayed reply");
+    if (has("private-file.jpg")) throw Error("A previous session displayed a private filename");
     edit("unfinished draft");
     document.querySelector("button.export-action").click();
     await until(() => exportChecks().filter(c => c.checked).length === 3, "three preselected messages");

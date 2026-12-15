@@ -191,6 +191,37 @@ func (c *Chat) Post(id string) error {
 	})
 }
 
+// Compare the authenticated file stream with the signed bytes in place,
+// without buffering a second copy of a potentially large attachment.
+type attachmentCheck []byte
+
+func (want *attachmentCheck) Write(p []byte) (int, error) {
+	if !bytes.HasPrefix(*want, p) {
+		return 0, errors.New("attachment differs from signed message")
+	}
+	*want = (*want)[len(p):]
+	return len(p), nil
+}
+
+func (c *Chat) attachmentIntact(id string, original []byte) (bool, error) {
+	if id == "" {
+		return false, nil
+	}
+	if _, err := c.Vault.BlobSize(id); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	want := attachmentCheck(original)
+	err := c.Vault.ReadBlob(id, &want)
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	return err == nil && len(want) == 0, nil
+}
+
 func (c *Chat) Receive(env []byte) (Result, error) {
 	var result Result
 	raw, signer, err := pq.Open(c.keys, env)
@@ -250,14 +281,12 @@ func (c *Chat) Receive(env []byte) (Result, error) {
 				return errors.New("stored attachment metadata is inconsistent")
 			}
 			for i := range stored.Files {
-				if stored.Files[i].Blob != "" {
-					_, err := c.Vault.BlobSize(stored.Files[i].Blob)
-					if err == nil {
-						continue
-					}
-					if !errors.Is(err, os.ErrNotExist) {
-						return err
-					}
+				intact, err := c.attachmentIntact(stored.Files[i].Blob, files[i])
+				if err != nil {
+					return err
+				}
+				if intact {
+					continue
 				}
 				blob, _, err := c.Vault.PutBlob(bytes.NewReader(files[i]))
 				if err != nil {

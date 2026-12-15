@@ -11,6 +11,7 @@ import {
   api,
   size,
   type Contact,
+  type Run,
   type Summary,
   type Selection,
   type View,
@@ -26,7 +27,6 @@ export function Fingerprints({ c }: { c: Contact }) {
     </dl>
   );
 }
-type Run = (fn: () => Promise<unknown>, cancellable?: boolean) => Promise<void>;
 
 export function ImportPanel({
   run,
@@ -114,7 +114,12 @@ export function ImportPanel({
         <Button
           variant="contained"
           disabled={busy || !text.trim()}
-          onClick={() => run(async () => imported(await api.Paste(text)))}
+          onClick={() =>
+            run(async () => {
+              const result = await api.Paste(text);
+              return () => imported(result);
+            })
+          }
         >
           Import text
         </Button>
@@ -410,6 +415,7 @@ export function Gate({ v, run }: { v: View; run: Run }) {
     <main className="gate">
       <div className="gatepanel">
         <div className="brand">Secure Chat</div>
+        {v.restoreWarning && <p role="alert">{v.restoreWarning}</p>}
         <h1>
           {restore
             ? "Restore your vault"
