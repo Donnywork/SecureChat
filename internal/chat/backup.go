@@ -10,8 +10,6 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -186,6 +184,9 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 			if err := decode(r[1], &d); err != nil {
 				return err
 			}
+			if d.empty() { // Older vaults may still contain cleared drafts.
+				return nil
+			}
 			if err := include(d.Files); err != nil {
 				return err
 			}
@@ -221,11 +222,11 @@ func (c *Chat) snapshot(s Selection, retainRows bool) (backupData, Summary, erro
 		}
 	}
 	for id := range files {
-		stat, err := os.Stat(filepath.Join(c.Vault.Dir, "files", id))
+		size, err := c.Vault.BlobSize(id)
 		if err != nil {
 			return b, summary, err
 		}
-		summary.Bytes += stat.Size()
+		summary.Bytes += size
 		if retainRows {
 			b.Files = append(b.Files, id)
 		}
@@ -327,6 +328,10 @@ func (c *Chat) Backup(ctx context.Context, password string, s Selection, out io.
 // the staged directory until the user confirms publication after review.
 func Restore(ctx context.Context, path, password string, in io.Reader, progress func(int64)) (Summary, error) {
 	var summary Summary
+	// Count the entire encrypted input, including the header and manifest.
+	// The decrypted stream below has a separate count for USTAR boundaries.
+	var archiveBytes counter
+	in = io.TeeReader(in, &archiveBytes)
 	header := make([]byte, vault.HeaderSize)
 	if _, err := io.ReadFull(in, header); err != nil {
 		return summary, err
@@ -394,7 +399,6 @@ func Restore(ctx context.Context, path, password string, in io.Reader, progress 
 			if err != nil || size != h.Size {
 				return errors.New("incomplete backup attachment")
 			}
-			summary.Bytes += size
 		}
 		if _, err = t.Next(); err != io.EOF || stream.n != offset+1024 {
 			return errors.New("unexpected backup entry")
@@ -409,6 +413,7 @@ func Restore(ctx context.Context, path, password string, in io.Reader, progress 
 		return Summary{}, err
 	}
 	v.Close()
+	summary.Bytes = int64(archiveBytes)
 	summary.Name = self.Name
 	summary.Contacts = len(b.Contacts)
 	summary.Messages = len(b.Messages)

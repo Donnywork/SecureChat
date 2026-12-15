@@ -74,6 +74,43 @@ func Unwrap(magic, password string, header []byte) ([]byte, error) {
 	return key, nil
 }
 func Atomic(path string, write func(io.Writer) error) error {
+	return atomicWrite(path, write, func(temp string) error { return publish(temp, path, true) })
+}
+
+// SaveSelected publishes a delayed save against the destination observed when
+// the user selected it. A nil selection means no replacement was authorized.
+func SaveSelected(path string, selected os.FileInfo, write func(io.Writer) error) error {
+	changed := errors.New("backup destination changed, choose the save location again")
+	return atomicWrite(path, write, func(temp string) error {
+		if selected == nil {
+			err := publishNewFile(temp, path)
+			if errors.Is(err, os.ErrExist) {
+				return changed
+			}
+			return err
+		}
+		// Serialize the final comparison and rename across profiles that
+		// both selected the same existing file for replacement.
+		release, err := lockDestination(path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return changed
+			}
+			return err
+		}
+		defer release()
+		// Check the directory entry after obtaining the lock. A previous
+		// writer may already have replaced the original file.
+		current, err := os.Lstat(path)
+		if err != nil || !current.Mode().IsRegular() || !os.SameFile(selected, current) ||
+			current.Size() != selected.Size() || !current.ModTime().Equal(selected.ModTime()) {
+			return changed
+		}
+		return publish(temp, path, true)
+	})
+}
+
+func atomicWrite(path string, write func(io.Writer) error, commit func(string) error) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".pending-")
 	if err != nil {
@@ -90,7 +127,7 @@ func Atomic(path string, write func(io.Writer) error) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return publish(f.Name(), path, true)
+	return commit(f.Name())
 }
 func readHeader(dir string) ([]byte, error) {
 	f, err := os.Open(filepath.Join(dir, "bootstrap"))

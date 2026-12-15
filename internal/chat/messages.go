@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"time"
 
 	pq "securechat/internal/crypto"
@@ -21,6 +22,11 @@ type Draft struct {
 	Files    []Attachment `json:"files"`
 	Prepared string       `json:"prepared"`
 }
+
+func (d Draft) empty() bool {
+	return d.Text == "" && len(d.Files) == 0 && d.Prepared == ""
+}
+
 type Message struct {
 	ID       string       `json:"id"`
 	Sender   string       `json:"sender"`
@@ -47,6 +53,9 @@ func (c *Chat) Draft(id string) (Draft, error) {
 	return d, decode(rows[0][0], &d)
 }
 func (c *Chat) saveDraft(id string, d Draft) error {
+	if d.empty() {
+		return c.Vault.DB.Exec("DELETE FROM drafts WHERE contact=?", id)
+	}
 	raw, err := json.Marshal(d)
 	if err != nil {
 		return err
@@ -242,7 +251,13 @@ func (c *Chat) Receive(env []byte) (Result, error) {
 			}
 			for i := range stored.Files {
 				if stored.Files[i].Blob != "" {
-					continue
+					_, err := c.Vault.BlobSize(stored.Files[i].Blob)
+					if err == nil {
+						continue
+					}
+					if !errors.Is(err, os.ErrNotExist) {
+						return err
+					}
 				}
 				blob, _, err := c.Vault.PutBlob(bytes.NewReader(files[i]))
 				if err != nil {

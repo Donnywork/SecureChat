@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -72,6 +73,39 @@ func TestPostPreviouslyPreparedDraft(t *testing.T) {
 	must(t, err)
 	if len(rows) != 1 || d.Prepared != "" || d.Text != "" {
 		t.Fatal("posting a legacy draft should clear it and keep the original message")
+	}
+}
+
+func TestReimportRepairsMissingAttachment(t *testing.T) {
+	a, b := person(t, "Sender"), person(t, "Recipient")
+	must(t, a.Accept(b.Bundle))
+	must(t, b.Accept(a.Bundle))
+	must(t, a.Attach(b.Self.ID, "empty.txt", bytes.NewReader(nil), 0))
+	packet := send(t, a, b, "two files")
+	_, err := b.Receive(packet)
+	must(t, err)
+	before, err := b.Messages(a.Self.ID)
+	must(t, err)
+	original := before[0].Files
+	must(t, os.Remove(filepath.Join(b.Vault.Dir, "files", original[1].Blob)))
+	result, err := b.Receive(packet)
+	must(t, err)
+	after, err := b.Messages(a.Self.ID)
+	must(t, err)
+	if result.Status != "Attachments restored" || len(after) != 1 || after[0].Files[0] != original[0] {
+		t.Fatal("reimport changed the timeline or replaced an intact attachment")
+	}
+	var recovered bytes.Buffer
+	must(t, b.Vault.ReadBlob(after[0].Files[1].Blob, &recovered))
+	if !bytes.Equal(recovered.Bytes(), []byte{0, 255}) {
+		t.Fatal("recovered attachment differs")
+	}
+	_, err = b.Estimate(Selection{All: true, Attachments: true})
+	must(t, err)
+	result, err = b.Receive(packet)
+	must(t, err)
+	if result.Status != "Duplicate" {
+		t.Fatal(result.Status)
 	}
 }
 

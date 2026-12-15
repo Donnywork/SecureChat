@@ -158,6 +158,7 @@ export function Backup({
   const change = (next: Selection) => {
     revision.current++;
     show(undefined);
+    password("");
     set(next);
   };
   return (
@@ -240,6 +241,7 @@ export function Backup({
         onClick={() =>
           run(async () => {
             const requested = revision.current;
+            password("");
             const summary = await api.Estimate(s);
             if (requested === revision.current) show({ selection: s, summary });
           })
@@ -247,7 +249,10 @@ export function Backup({
       >
         Review selection
       </Button>
-      {review && (
+      {review && !busy && !v.backupReviewed && (
+        <p role="status">Vault contents changed. Review the selection again.</p>
+      )}
+      {review && v.backupReviewed && (
         <div className="backup-review">
           <SummaryLine s={review.summary} />
           <TextField
@@ -267,6 +272,7 @@ export function Backup({
                   await api.Backup(pass, review.selection, destination);
                   setSavedPath(destination);
                   setDestination("");
+                  show(undefined);
                 } finally {
                   password("");
                 }

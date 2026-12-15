@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"image"
 	"image/png"
@@ -174,6 +175,25 @@ func TestMixedFileDrop(t *testing.T) {
 			t.Fatal("attachment changed", i, err)
 		}
 	}
+
+	// Simulate a Select between two members of a drop without relying on
+	// scheduling. Both ordinary files must land in the original draft.
+	target := d.captureImport()
+	d.importInto(target, []string{write("before.txt", []byte("before"))})
+	if err := d.Select(carol.Self.ID); err != nil {
+		t.Fatal(err)
+	}
+	d.importInto(target, []string{write("after.txt", []byte("after"))})
+	for id, want := range map[string]int{alice.Self.ID: 2, carol.Self.ID: 0} {
+		draft, err := bob.Draft(id)
+		if err != nil || len(draft.Files) != want {
+			t.Fatalf("drop split across conversations: wanted %d files, got %d, %v", want, len(draft.Files), err)
+		}
+	}
+	d.session = alice
+	if got := d.importInto(target, []string{first, other}); !slices.Equal(got, []string{"cancelled"}) {
+		t.Fatalf("continued importing in a different session: %q", got)
+	}
 }
 
 func postEnvelope(t *testing.T, sender *chat.Chat, peer string) []byte {
@@ -243,6 +263,42 @@ func TestApprovalRetriesOnlyFailedMessages(t *testing.T) {
 	rows, err := recipient.session.Messages(sender.Self.ID)
 	if err != nil || len(rows) != 2 || len(recipient.pending) != 0 {
 		t.Fatal("approval retry lost a message", err)
+	}
+}
+
+func TestArmorMatchesObjectType(t *testing.T) {
+	var sender, recipient Desktop
+	for d, name := range map[*Desktop]string{&sender: "Sender", &recipient: "Recipient"} {
+		d.path = filepath.Join(t.TempDir(), "vault")
+		if err := d.Open(name, "test password", "test password", true); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(d.closeSession)
+	}
+	peer := recipient.session.Self.ID
+	if err := sender.session.Accept(recipient.session.Bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := sender.Text(peer, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	message := postEnvelope(t, sender.session, peer)
+	identity := sender.session.Bundle
+	paste := func(label string, data []byte) error {
+		_, err := recipient.Paste(string(pem.EncodeToMemory(&pem.Block{Type: label, Bytes: data})))
+		return err
+	}
+	if paste("PQ MESSAGE", identity) == nil || paste("PQ IDENTITY", message) == nil || len(recipient.pending) != 0 {
+		t.Fatal("accepted mislabeled text")
+	}
+	if err := paste("PQ IDENTITY", identity); err != nil {
+		t.Fatal(err)
+	}
+	if err := paste("PQ MESSAGE", message); err != nil {
+		t.Fatal(err)
+	}
+	if len(recipient.pending) != 1 || len(recipient.pending[0].blobs) != 1 {
+		t.Fatal("expected one identity review with one attached message")
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -75,4 +76,85 @@ func BenchmarkPasswordKey(b *testing.B) {
 	for b.Loop() {
 		clear(passwordKey("benchmark password", salt))
 	}
+}
+
+func TestSaveSelected(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "backup.pqbackup")
+	write := func(w io.Writer) error {
+		_, err := io.WriteString(w, "new backup")
+		return err
+	}
+	// Another profile publishes first while our backup is still streaming.
+	err := SaveSelected(path, nil, func(w io.Writer) error {
+		if err := SaveSelected(path, nil, func(other io.Writer) error {
+			_, err := io.WriteString(other, "first")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return write(w)
+	})
+	check := func(want string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != want {
+			t.Fatalf("backup = %q, want %q, err = %v", got, want, err)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+			t.Fatalf("unexpected pending files: %v, %v", entries, err)
+		}
+	}
+	if err == nil {
+		t.Fatal("overwrote a new file")
+	}
+	check("first")
+	selectFile := func() os.FileInfo {
+		t.Helper()
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	selected := selectFile()
+	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveSelected(path, selected, write); err == nil {
+		t.Fatal("overwrote a modified file")
+	}
+	check("changed")
+	selected = selectFile()
+	if err := SaveSelected(path, selected, write); err != nil {
+		t.Fatal(err)
+	}
+	check("new backup")
+
+	// Both replacements were approved for the same file before either
+	// writer started. Synchronize just before publication.
+	selected = selectFile()
+	var ready sync.WaitGroup
+	ready.Add(2)
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			results <- SaveSelected(path, selected, func(w io.Writer) error {
+				err := write(w)
+				ready.Done()
+				ready.Wait()
+				return err
+			})
+		}()
+	}
+	first, second := <-results, <-results
+	if (first == nil) == (second == nil) {
+		t.Fatalf("expected exactly one replacement, got %v, %v", first, second)
+	}
+	check("new backup")
 }

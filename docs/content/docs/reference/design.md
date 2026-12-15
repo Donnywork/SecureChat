@@ -6,7 +6,7 @@ weight: 15
 
 ## A file is the unit of delivery
 
-Alice can add a message while Bob is offline. At that point her vault already holds the signed, encrypted envelope for Bob. Export copies the selected envelopes into a file and then records the export time. **Exported** means Alice saved a copy. Only Bob’s import puts the message in his conversation. [Message creation](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/messages.go#L134) · [Export](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/export.go#L13)
+Alice can add a message while Bob is offline. At that point her vault already holds the signed, encrypted envelope for Bob. Export copies the selected envelopes into a file and then records the export time. **Exported** means Alice saved a copy. Only Bob’s import puts the message in his conversation. [Message creation](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/messages.go#L143) · [Export](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/export.go#L13)
 
 Each message keeps its signature inside a batch. Once the importer checks the batch boundaries, it can report an invalid member and continue with the others. Bob can also import files twice or out of order. His vault identifies a message by its sender and message ID, then compares a SHA-256 fingerprint of the signed content to distinguish an exact repeat from conflicting content. The batch’s grouping and order have no signature of their own. [Batch importer](https://github.com/Donnywork/SecureChat/blob/main/batch.go#L83) · [Exchange formats](formats.md)
 
@@ -22,9 +22,9 @@ Encrypted attachment files are written before the database commits their referen
 
 ## A backup preserves one identity and a selection of its history
 
-Every backup carries the owner’s identity and private keys so the restored vault can decrypt future messages addressed to the same person. If Bob backs up a conversation while excluding attachments, the snapshot also drops any cached outgoing envelope containing those bytes. Bob can still read the restored text. Reimporting an original incoming message can fill its missing attachments without adding another timeline entry. [Backup selection](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/backup.go#L90) · [Backup and restore tests](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/backup_test.go)
+Every backup carries the owner’s identity and private keys so the restored vault can decrypt future messages addressed to the same person. If Bob backs up a conversation while excluding attachments, the snapshot also drops any cached outgoing envelope containing those bytes. Bob can still read the restored text. Reimporting an original incoming message can fill its missing attachments without adding another timeline entry. [Backup selection](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/backup.go#L88) · [Backup and restore tests](https://github.com/Donnywork/SecureChat/blob/main/internal/chat/backup_test.go)
 
-Restore builds an encrypted staging vault and authenticates the archive through its end before showing the summary. Confirmation publishes the staged vault to an unused destination. The original and restored profiles now hold the same identity, and each keeps its own subsequent history. [Restore workflow](https://github.com/Donnywork/SecureChat/blob/main/desktop.go#L284) · [Recovery guide](../backup.md)
+Restore builds an encrypted staging vault and authenticates the archive through its end before showing the summary. Confirmation publishes the staged vault to an unused destination. The original and restored profiles now hold the same identity, and each keeps its own subsequent history. [Restore workflow](https://github.com/Donnywork/SecureChat/blob/main/desktop.go#L327) · [Recovery guide](../backup.md)
 
 ## An export belongs to the vault session that opened it
 

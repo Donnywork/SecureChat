@@ -35,6 +35,7 @@ export interface View {
   minutes: number;
   theme: "light" | "dark";
   approvals: { token: string; candidate: Contact }[] | null;
+  backupReviewed: boolean;
 }
 export interface Selection {
   contacts: boolean;

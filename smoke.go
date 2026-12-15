@@ -54,7 +54,16 @@ func init() {
 			}
 			inputFiles = append(inputFiles, path)
 		}
-		d.pickFiles = func(string) ([]string, error) { return inputFiles, nil }
+		releasePicker := make(chan struct{})
+		filePicks := 0
+		d.pickFiles = func(string) ([]string, error) {
+			filePicks++
+			if filePicks == 2 {
+				// Hold an action open so the lock test doesn't depend on CPU speed.
+				<-releasePicker
+			}
+			return inputFiles, nil
+		}
 		peer := &Desktop{path: filepath.Join(root, "peer")}
 		if err := peer.Open("Smoke peer", "smoke password", "smoke password", true); err != nil {
 			panic(err)
@@ -85,6 +94,9 @@ func init() {
 		timer := time.AfterFunc(45*time.Second, func() { fmt.Fprintln(os.Stderr, "Desktop smoke timed out"); os.RemoveAll(root); os.Exit(1) })
 		smokeReady = func(win *application.WebviewWindow) {
 			runtime := application.Get()
+			runtime.Event.OnMultiple("smoke-release-picker", func(*application.CustomEvent) {
+				close(releasePicker)
+			}, 1)
 			runtime.Event.OnMultiple("smoke-result", func(event *application.CustomEvent) {
 				data := event.Data
 				passed = data == "ok"

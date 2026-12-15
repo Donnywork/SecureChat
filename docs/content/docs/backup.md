@@ -8,6 +8,8 @@ weight: 30
 
 Click your name in the sidebar and open **Backup**. Select the conversations, contacts, attachments, drafts, and settings to include. Under **Save location**, click **Choose location…** and choose a filename and folder outside the vault. Choose **Review selection**, check the counts, enter your current master password, and click **Save encrypted backup**. The panel displays the saved path.
 
+If the vault changes after review, choose **Review selection** again. The app keeps your chosen location. If a file appears or changes at that location before you save, use **Change location…** to pick a new name or confirm which file to replace.
+
 The `.pqbackup` contains your private identity keys. Store it somewhere you can access if the device is lost. A selected conversation includes the contact keys it needs. Attachments excluded from a backup appear as **Omitted from backup** after restore.
 
 ## Restore into a fresh profile

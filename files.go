@@ -173,24 +173,48 @@ func (d *Desktop) ExportSelection(contact string, ids []string) (string, error) 
 	return path, nil
 }
 
+// A drop can outlive the active conversation. Only ordinary files use the
+// captured draft. Signed messages still route by their verified sender.
+type importTarget struct {
+	session *chat.Chat
+	contact string
+}
+
+func (d *Desktop) captureImport() importTarget {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return importTarget{d.session, d.active}
+}
+
 func (d *Desktop) Pick() error {
+	target := d.captureImport()
+	if target.session == nil {
+		return errLocked
+	}
 	paths, err := d.pickFiles("Import messages, identities or draft attachments")
 	if err != nil {
 		return err
 	}
-	d.importPaths(paths)
+	d.importAndReport(target, paths)
 	return nil
 }
 
 func (d *Desktop) AttachFiles(contact string) (string, error) {
+	target := d.captureImport()
+	if target.session == nil {
+		return "", errLocked
+	}
+	if target.contact != contact || contact == "" {
+		return "", errors.New("select the intended conversation and try again")
+	}
 	paths, err := d.pickFiles("Choose files for one message")
 	if err != nil || len(paths) == 0 {
 		return "", err
 	}
 	var report string
 	err = d.with(func(c *chat.Chat) error {
-		if d.active != contact || contact == "" {
-			return errors.New("select the intended conversation and try again")
+		if c != target.session || d.active != contact {
+			return errCancel
 		}
 		report = attachFiles(c, contact, paths)
 		return nil
@@ -220,19 +244,31 @@ func attachFiles(c *chat.Chat, contact string, paths []string) string {
 	return strings.Join(append([]string{fmt.Sprintf("Attached %d of %d", added, len(paths))}, failed...), " · ")
 }
 func (d *Desktop) importPaths(paths []string) {
-	if len(paths) == 0 {
+	d.importAndReport(d.captureImport(), paths)
+}
+
+func (d *Desktop) importAndReport(target importTarget, paths []string) {
+	if len(paths) == 0 || target.session == nil {
 		return
 	}
-	results := d.importBatch(paths)
+	results := d.importInto(target, paths)
 	for i := range results {
 		if i < 128 {
 			results[i] = filepath.Base(paths[i]) + " — " + results[i]
 		}
 	}
-	d.emit("imports", strings.Join(results, "\n"))
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.session == target.session {
+		d.emit("imports", strings.Join(results, "\n"))
+	}
 }
 
 func (d *Desktop) importBatch(paths []string) []string {
+	return d.importInto(d.captureImport(), paths)
+}
+
+func (d *Desktop) importInto(target importTarget, paths []string) []string {
 	reports := []string{}
 	for i, path := range paths {
 		if i >= 128 {
@@ -240,7 +276,17 @@ func (d *Desktop) importBatch(paths []string) []string {
 			break
 		}
 		var status string
-		err := d.with(func(c *chat.Chat) error { var err error; status, err = d.importPath(c, path); return err })
+		err := d.with(func(c *chat.Chat) error {
+			if c != target.session {
+				return errCancel
+			}
+			var err error
+			status, err = d.importPath(c, target.contact, path)
+			return err
+		})
+		if errors.Is(err, errCancel) || errors.Is(err, errLocked) {
+			return append(reports, err.Error())
+		}
 		if err != nil {
 			status = err.Error()
 		}
@@ -250,7 +296,10 @@ func (d *Desktop) importBatch(paths []string) []string {
 }
 func openRegularFile(path string) (*os.File, os.FileInfo, error) {
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
 		return nil, nil, errors.New("choose a regular file")
 	}
 	f, err := os.Open(path)
@@ -260,12 +309,12 @@ func openRegularFile(path string) (*os.File, os.FileInfo, error) {
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(info, opened) {
 		f.Close()
-		return nil, nil, errors.New("file changed before import")
+		return nil, nil, errors.New("file changed while opening")
 	}
 	return f, opened, nil
 }
 
-func (d *Desktop) importPath(c *chat.Chat, path string) (string, error) {
+func (d *Desktop) importPath(c *chat.Chat, contact, path string) (string, error) {
 	f, info, err := openRegularFile(path)
 	if err != nil {
 		return "", err
@@ -286,10 +335,10 @@ func (d *Desktop) importPath(c *chat.Chat, path string) (string, error) {
 		return "", errors.New("restore a backup from the first-launch screen")
 	}
 	if !pq.HasExchangePrefix(prefix) && !armor && ext != ".pqmsg" && ext != ".pqidentity" {
-		if d.active == "" {
+		if contact == "" {
 			return "", errors.New("select a conversation to attach this file")
 		}
-		return "Attached to draft", c.Attach(d.active, filepath.Base(path), f, info.Size())
+		return "Attached to draft", c.Attach(contact, filepath.Base(path), f, info.Size())
 	}
 	max := int64(pq.MaxPackage + 65536)
 	if armor {
@@ -323,12 +372,18 @@ func (d *Desktop) armor(c *chat.Chat, text []byte) (string, error) {
 	if b == nil || len(bytes.TrimSpace(rest)) != 0 || (b.Type != "PQ IDENTITY" && b.Type != "PQ MESSAGE") {
 		return "", errors.New("paste the complete encrypted message or public identity, including the BEGIN and END lines")
 	}
-	return d.exchange(c, b.Bytes)
+	if b.Type == "PQ MESSAGE" {
+		return d.receiveEnvelope(c, b.Bytes)
+	}
+	return d.importIdentity(c, b.Bytes)
 }
 func (d *Desktop) exchange(c *chat.Chat, data []byte) (string, error) {
 	if pq.InspectEnvelope(data) {
 		return d.receiveEnvelope(c, data)
 	}
+	return d.importIdentity(c, data)
+}
+func (d *Desktop) importIdentity(c *chat.Chat, data []byte) (string, error) {
 	_, who, err := chat.InspectIdentity(data)
 	if err != nil {
 		return "", errors.New("invalid identity or encrypted message")

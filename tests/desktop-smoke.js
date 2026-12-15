@@ -102,8 +102,15 @@ async function desktopSmoke(identity) {
       editor().dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true}));
       await until(() => editor()?.value === "" && [...document.querySelectorAll("article")].some(a => a.textContent.includes(text)), "posted separate message");
     }
-    await api.Lock();
-    await until(() => has("Welcome back"), "lock with queued messages");
+    button("Attach files…").click();
+    await until(() => document.querySelector(".operation-status"), "pending file picker");
+    button("Profile menu").click();
+    await until(() => button("Lock vault"), "lock action during pending operation");
+    button("Lock vault").click();
+    await until(() => has("Welcome back"), "manual lock during pending operation");
+    if (editor() || has("first message") || (await api.State()).phase !== "locked") throw Error("Lock left the vault open");
+    Events.Emit("smoke-release-picker");
+    await until(() => !document.querySelector(".operation-status"), "pending action returned");
     await api.Open("", "smoke password", "", false);
     await api.Select(approval.candidate.id);
     refresh();
@@ -147,6 +154,12 @@ async function desktopSmoke(identity) {
     button("Review selection").click();
     await until(() => !document.querySelector(".operation-status") && (button("Save encrypted backup") || document.querySelector(".MuiAlert-standardError")), "finished backup review");
     if (!button("Save encrypted backup")?.disabled) throw Error(`Backup review did not require a password: ${document.querySelector(".MuiAlert-standardError")?.innerText || "no error shown"}`);
+    await api.Text(approval.candidate.id, "edited after review");
+    refresh();
+    await until(() => has("Vault contents changed") && !button("Save encrypted backup"), "stale backup review");
+    if (!has("smoke.pqbackup")) throw Error("Backup review discarded the chosen destination");
+    button("Review selection").click();
+    await until(() => button("Save encrypted backup") && !document.querySelector(".operation-status"), "updated backup review");
     fill(document.querySelector('.backup-review input[type="password"]'), "smoke password");
     await until(() => button("Save encrypted backup")?.matches(":enabled"), "enabled backup save");
     button("Save encrypted backup").click();

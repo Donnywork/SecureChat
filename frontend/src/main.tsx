@@ -71,7 +71,8 @@ function App() {
   const [saveFile, confirmSave] = useState("");
   const [exporting, showExport] = useState(false);
   const revision = useRef(0),
-    running = useRef(false),
+    running = useRef<symbol | null>(null),
+    locking = useRef(false),
     follow = useRef(true),
     pendingSave = useRef<Promise<string | null>>(Promise.resolve(null)),
     dirty = useRef(false),
@@ -83,6 +84,7 @@ function App() {
     anchor = useRef<{ id: string; top: number } | undefined>(undefined),
     lastActive = useRef("");
   const refresh = async () => {
+    if (locking.current) return;
     const rev = ++revision.current;
     const next = await api.State();
     if (rev !== revision.current) return;
@@ -95,6 +97,8 @@ function App() {
   };
   const clear = () => {
     ++revision.current;
+    running.current = null;
+    work(false);
     dirty.current = false;
     scope.current = "";
     set(undefined);
@@ -109,39 +113,66 @@ function App() {
     setImportReport("");
     setDraftError("");
     anchor.current = undefined;
-    void refresh().catch((e) => tell(String(e)));
+    pendingSave.current = Promise.resolve(null);
+  };
+  const locked = () => {
+    clear();
+    void refresh().catch((e) => setFailure(String(e)));
+  };
+  // Lock must still work while another action owns the busy indicator. Hide
+  // the session immediately, including while Go finishes an in-flight post.
+  const lock = async () => {
+    if (locking.current) return;
+    locking.current = true;
+    const save = pendingSave.current;
+    clear();
+    try {
+      await save;
+      await api.Lock();
+    } catch (e) {
+      setFailure(`Could not lock vault: ${String(e)}`);
+    } finally {
+      locking.current = false;
+      void refresh().catch((e) => setFailure(String(e)));
+    }
   };
   const run = async (
     fn: (saveError: string | null) => Promise<unknown>,
     canCancel = false,
   ) => {
-    if (running.current) return;
-    running.current = true;
+    if (running.current || locking.current) return;
+    const action = Symbol();
+    running.current = action;
     setFailure("");
     work(true);
     setCancellable(canCancel);
     count(0);
     try {
       const saveError = await pendingSave.current;
+      if (running.current !== action) return;
       await fn(saveError);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      if (message !== "cancelled") setFailure(message);
+      if (running.current === action && message !== "cancelled")
+        setFailure(message);
     } finally {
       try {
-        await refresh();
+        if (running.current === action) await refresh();
       } catch (e) {
-        setFailure(String(e));
+        if (running.current === action) setFailure(String(e));
       }
-      running.current = false;
-      work(false);
+      if (running.current === action) {
+        running.current = null;
+        work(false);
+      }
     }
   };
   useEffect(() => {
     void refresh().catch((e) => tell(String(e)));
     const off = [
-      Events.On("locked", clear),
+      Events.On("locked", locked),
       Events.On("imports", ({ data: s }) => {
+        if (locking.current) return;
         if (s) {
           setImportReport(s);
           tell("Import complete. View results in Import.");
@@ -338,7 +369,9 @@ function App() {
       <CssBaseline />
       <div className="app" data-theme={theme.palette.mode}>
         {!v ? (
-          <main className="gate">Opening vault…</main>
+          <main className="gate">
+            {locking.current ? "Locking vault…" : "Opening vault…"}
+          </main>
         ) : v.phase !== "open" ? (
           <Gate key={v.phase} v={v} run={run} />
         ) : (
@@ -350,7 +383,7 @@ function App() {
               label={contactLabel}
               choose={choose}
               open={open}
-              lock={() => run(() => api.Lock())}
+              lock={lock}
               hidden={!sidebarOpen}
               toggle={toggleSidebar}
               toggleRef={sidebarToggleRef}

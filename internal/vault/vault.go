@@ -175,6 +175,20 @@ func (v *Vault) RestoreBlob(id string, src io.Reader) (int64, error) {
 	})
 	return n, err
 }
+func (v *Vault) BlobSize(id string) (int64, error) {
+	if !ValidID(id) {
+		return 0, errors.New("invalid attachment identifier")
+	}
+	info, err := os.Lstat(filepath.Join(v.Dir, "files", id))
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, errors.New("expected a regular attachment file")
+	}
+	return info.Size(), nil
+}
+
 func (v *Vault) ReadBlob(id string, w io.Writer) error {
 	if !ValidID(id) {
 		return errors.New("invalid attachment identifier")
