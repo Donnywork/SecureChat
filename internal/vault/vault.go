@@ -16,10 +16,11 @@ import (
 
 // All operations on a vault run under the owning service's session lock.
 type Vault struct {
-	Dir    string
-	DB     *storage.DB
-	master []byte
-	lock   *os.File
+	Dir     string
+	DB      *storage.DB
+	master  []byte
+	lock    *os.File
+	damaged map[string]os.FileInfo // Authentication failures observed in this session.
 }
 
 func RandomID() string {
@@ -135,6 +136,7 @@ func (v *Vault) Close() {
 	}
 	clear(v.master)
 	v.master = nil
+	v.damaged = nil
 	if v.lock != nil {
 		v.lock.Close()
 		v.lock = nil
@@ -180,19 +182,29 @@ func StreamSize(plaintext int64) int64 {
 	return payload + segments*streamTag
 }
 
-// BlobSize reads only the stored length. Backup review never decrypts file contents for sizing.
+var ErrDamagedBlob = errors.New("stored file is damaged")
+
+// BlobSize uses metadata only. If authentication failed on a previous read,
+// remember that result until the file changes or a fresh read succeeds.
 func (v *Vault) BlobSize(id string) (int64, error) {
-	n, err := v.StoredBlobSize(id)
+	info, err := v.blobInfo(id)
 	if err != nil {
 		return 0, err
 	}
+	if bad := v.damaged[id]; bad != nil && os.SameFile(info, bad) && info.Size() == bad.Size() && info.ModTime().Equal(bad.ModTime()) {
+		return 0, ErrDamagedBlob
+	}
+	return plainSize(info.Size())
+}
+
+func plainSize(n int64) (int64, error) {
 	if n < StreamSize(0) || n > StreamSize(MaxAttachment+(8<<20)) {
-		return 0, errors.New("invalid stored file size")
+		return 0, ErrDamagedBlob
 	}
 	segments := (n + streamSegment - 1) / streamSegment
 	plain := n - streamHeader - segments*streamTag
 	if StreamSize(plain) != n {
-		return 0, errors.New("invalid stored file segment")
+		return 0, ErrDamagedBlob
 	}
 	return plain, nil
 }
@@ -244,22 +256,49 @@ func (v *Vault) RestoreBlob(id string, src io.Reader) (int64, error) {
 
 // StoredBlobSize checks the file type without assuming the ciphertext is intact.
 func (v *Vault) StoredBlobSize(id string) (int64, error) {
-	if !ValidID(id) {
-		return 0, errors.New("invalid attachment identifier")
-	}
-	info, err := os.Lstat(filepath.Join(v.Dir, "files", id))
+	info, err := v.blobInfo(id)
 	if err != nil {
 		return 0, err
-	}
-	if !info.Mode().IsRegular() {
-		return 0, errors.New("expected a regular attachment file")
 	}
 	return info.Size(), nil
 }
 
-func (v *Vault) ReadBlob(id string, w io.Writer) error {
+func (v *Vault) blobInfo(id string) (os.FileInfo, error) {
 	if !ValidID(id) {
-		return errors.New("invalid attachment identifier")
+		return nil, errors.New("invalid attachment identifier")
+	}
+	info, err := os.Lstat(filepath.Join(v.Dir, "files", id))
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("expected a regular attachment file")
+	}
+	return info, nil
+}
+
+// Keep file I/O and destination errors separate from stream authentication
+// errors. A cancelled backup or a full disk must never mark a file damaged.
+type observedReader struct {
+	io.Reader
+	err error
+}
+
+func (r *observedReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		r.err = err
+	}
+	return n, err
+}
+
+func (v *Vault) ReadBlob(id string, w io.Writer) error {
+	info, err := v.blobInfo(id)
+	if err != nil {
+		return err
+	}
+	if _, err := plainSize(info.Size()); err != nil {
+		return err
 	}
 	a, err := v.blobCipher()
 	if err != nil {
@@ -270,12 +309,27 @@ func (v *Vault) ReadBlob(id string, w io.Writer) error {
 		return err
 	}
 	defer f.Close()
-	r, err := a.NewDecryptingReader(f, []byte(id))
-	if err != nil {
-		return err
+	source := &observedReader{Reader: f}
+	r, err := a.NewDecryptingReader(source, []byte(id))
+	if err == nil {
+		plain := &observedReader{Reader: r}
+		_, err = io.Copy(w, plain)
+		if err == nil {
+			delete(v.damaged, id)
+			return nil
+		}
+		if plain.err == nil {
+			return err
+		}
 	}
-	_, err = io.Copy(w, r)
-	return err
+	if source.err != nil {
+		return source.err
+	}
+	if v.damaged == nil {
+		v.damaged = make(map[string]os.FileInfo)
+	}
+	v.damaged[id] = info
+	return ErrDamagedBlob
 }
 func ValidID(s string) bool {
 	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' || s[14] != '4' || !strings.ContainsRune("89ab", rune(s[19])) {

@@ -28,6 +28,8 @@ Start-Process -FilePath $app -ArgumentList '--profile','bob'
 
 如需打开已有保险库，在锁定或初始设置页面点击 **Open another vault…**，选择目标保险库目录中的 `bootstrap` 文件，在新窗口输入主密码。移动保险库时请将 `bootstrap`、`history` 和 `files/` 放在一起。
 
+如果锁定窗口后断开了存储设备，请重新连接设备并恢复原路径。如果移动了保险库，请先退出原窗口以释放锁，再启动 Secure Chat，点击 **Open another vault…** 选择新位置的 `bootstrap` 文件。
+
 新保险库默认跟随系统外观。在 **Settings → Appearance** 中可选择浅色（**Light**）、深色（**Dark**）或跟随系统（**Follow system**）。
 
 ## 交换并核验身份

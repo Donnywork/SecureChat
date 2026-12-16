@@ -8,6 +8,14 @@ import (
 
 const MaxBatchMessages = 128
 
+func (c *Chat) exportAvailable(blob string) bool {
+	if blob == "" {
+		return false
+	}
+	_, err := c.Vault.BlobSize(blob)
+	return err == nil
+}
+
 // ExportMessages validates the entire selection before publishing one file.
 // A failed or cancelled publication leaves every message available for retry.
 func (c *Chat) ExportMessages(contact string, ids []string, publish func(blobs []string) error) error {
@@ -33,7 +41,7 @@ func (c *Chat) ExportMessages(contact string, ids []string, publish func(blobs [
 		if err != nil {
 			return err
 		}
-		if len(rows) != 1 || len(rows[0][1]) == 0 {
+		if len(rows) != 1 || !c.exportAvailable(string(rows[0][1])) {
 			return errors.New("complete outgoing message unavailable in this conversation")
 		}
 		var m Message

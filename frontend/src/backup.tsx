@@ -430,9 +430,9 @@ export function Backup({
           <h3>Review selection</h3>
           {!!reviewing.missingExports?.length && (
             <Alert severity="warning">
-              These outgoing messages are missing their encrypted export files.
-              You can read them after restoring, but you cannot export them
-              again.
+              These outgoing messages have missing or damaged encrypted export
+              files. You can read them after restoring, but you cannot export
+              them again.
               <ul>
                 {reviewing.missingExports.map((m, index) => (
                   <li key={index}>

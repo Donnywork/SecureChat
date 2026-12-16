@@ -171,7 +171,7 @@ func TestClearedDrafts(t *testing.T) {
 	must(t, err)
 	must(t, owner.Vault.DB.Exec("INSERT INTO drafts VALUES (?,?)", id, raw))
 	for _, retain := range []bool{true, false} {
-		b, summary, err := owner.snapshot(Selection{All: true, Drafts: true}, retain, nil)
+		b, summary, err := owner.snapshot(t.Context(), Selection{All: true, Drafts: true}, retain, nil)
 		must(t, err)
 		if summary.Drafts != 0 || len(b.Drafts) != 0 {
 			t.Fatal("backup includes a cleared draft")
@@ -273,6 +273,17 @@ func TestBackupSelectionResourceLimit(t *testing.T) {
 	})
 }
 
+func TestBackupRejectsInconsistentRecords(t *testing.T) {
+	owner := person(t, "Owner")
+	must(t, owner.Vault.DB.Exec("INSERT INTO settings VALUES ('minutes','-1')"))
+	var out bytes.Buffer
+	err := owner.Backup(t.Context(), "test password", Selection{Settings: true}, &out, nil)
+	if !errors.Is(err, errRecord) || out.Len() != 0 {
+		t.Fatal("wrote backup that restore would reject", err, out.Len())
+	}
+	must(t, owner.Backup(t.Context(), "test password", Selection{}, &out, nil))
+}
+
 func TestRestoreRejectsInconsistentRecords(t *testing.T) {
 	alice, bob := person(t, "Alice"), person(t, "Bob")
 	must(t, bob.Accept(alice.Bundle))
@@ -285,7 +296,7 @@ func TestRestoreRejectsInconsistentRecords(t *testing.T) {
 		"invalid settings":   func(b *backupData) { b.Settings = [][][]byte{{[]byte("minutes"), []byte("-1")}} },
 	} {
 		t.Run(name, func(t *testing.T) {
-			b, _, err := bob.snapshot(selection, true, nil)
+			b, _, err := bob.snapshot(t.Context(), selection, true, nil)
 			must(t, err)
 			corrupt(&b)
 			if _, err = b.validateRecords(bob.Self); err == nil {
@@ -435,6 +446,17 @@ func TestBackupRecoversHistoryWithMissingEnvelope(t *testing.T) {
 	path := filepath.Join(owner.Vault.Dir, "files", blob)
 	must(t, os.Rename(path, path+".lost"))
 
+	live, err := owner.Messages(id)
+	must(t, err)
+	if !live[0].MissingEnvelope || live[1].MissingEnvelope {
+		t.Fatal("live timeline did not distinguish the missing export")
+	}
+	if err := owner.ExportMessages(id, []string{live[0].ID}, func([]string) error {
+		t.Fatal("tried to publish a missing export")
+		return nil
+	}); err == nil {
+		t.Fatal("accepted a missing export")
+	}
 	catalog, err := owner.BackupCatalog(nil)
 	must(t, err)
 	if len(catalog.Files) != 0 || len(catalog.MissingEnvelopes) != 1 || catalog.MissingEnvelopes[0] != (FileChoice{id, blob}) {

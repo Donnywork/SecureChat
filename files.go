@@ -406,38 +406,57 @@ func (d *Desktop) importPath(c *chat.Chat, contact, path string) (string, error)
 		return "", err
 	}
 	prefix := head[:n]
-	ext := strings.ToLower(filepath.Ext(path))
-	if bytes.HasPrefix(prefix, []byte(batchMagic)) || ext == ".pqbatch" {
+	if bytes.HasPrefix(prefix, []byte(batchMagic)) {
 		return d.importMessageBundle(c, f, info.Size())
 	}
-	armor := bytes.HasPrefix(prefix, []byte("-----BEGIN PQ "))
-	if ext == ".pqbackup" || bytes.HasPrefix(prefix, []byte(vault.BackupMagic)) {
+	if bytes.HasPrefix(prefix, []byte(vault.BackupMagic)) {
 		return "", errors.New("choose Restore a backup in Backup or on the lock screen")
 	}
-	if !pq.HasExchangePrefix(prefix) && !armor && ext != ".pqmsg" && ext != ".pqidentity" {
+	kind, declared := pq.ExchangePrefix(prefix)
+	armor := bytes.HasPrefix(bytes.TrimSpace(prefix), []byte("-----BEGIN PQ "))
+	max := int64(pq.MaxPackage + 65536)
+	switch {
+	case armor:
+		max = maxArmor * 2
+	case kind == pq.SignedIdentity:
+		max = chat.MaxIdentity
+	case kind == pq.UnknownExchange:
+		// Reserved suffixes keep damaged exchanges out of the draft, but
+		// must never override recognizable content in a renamed file.
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".pqbackup":
+			return "", errors.New("choose Restore a backup in Backup or on the lock screen")
+		case ".pqbatch":
+			return "", errors.New("invalid or incomplete message bundle")
+		case ".pqmsg", ".pqidentity":
+			return "", errors.New("invalid identity or encrypted message")
+		}
 		if contact == "" {
 			return "", errors.New("select a conversation to attach this file")
 		}
 		return "Attached to draft", c.Attach(contact, filepath.Base(path), f, info.Size())
 	}
-	max := int64(pq.MaxPackage + 65536)
-	if armor {
-		max = maxArmor * 2
-	}
 	if info.Size() > max {
 		return "", errors.New("exchange file exceeds size limit")
 	}
-	data, err := io.ReadAll(io.LimitReader(f, max+1))
-	if err != nil {
+	if !armor && declared != info.Size() {
+		return "", errors.New("exchange file length does not match its header")
+	}
+	data := make([]byte, int(info.Size()))
+	if _, err := io.ReadFull(f, data); err != nil {
 		return "", err
 	}
-	if int64(len(data)) > max {
-		return "", errors.New("exchange file exceeds size limit")
+	var trailing [1]byte
+	if n, err := f.Read(trailing[:]); n != 0 || err != io.EOF {
+		return "", errors.New("exchange file changed during import")
 	}
 	if armor {
 		return d.armor(c, data)
 	}
-	return d.exchange(c, data)
+	if kind == pq.EncryptedMessage {
+		return d.receiveEnvelope(c, data)
+	}
+	return d.importIdentity(c, data)
 }
 func (d *Desktop) Paste(text string) (string, error) {
 	var s string
@@ -456,12 +475,6 @@ func (d *Desktop) armor(c *chat.Chat, text []byte) (string, error) {
 		return d.receiveEnvelope(c, b.Bytes)
 	}
 	return d.importIdentity(c, b.Bytes)
-}
-func (d *Desktop) exchange(c *chat.Chat, data []byte) (string, error) {
-	if pq.InspectEnvelope(data) {
-		return d.receiveEnvelope(c, data)
-	}
-	return d.importIdentity(c, data)
 }
 func (d *Desktop) importIdentity(c *chat.Chat, data []byte) (string, error) {
 	_, who, err := chat.InspectIdentity(data)

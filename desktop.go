@@ -76,6 +76,7 @@ type View struct {
 }
 
 var errLocked = errors.New("unlock your vault first")
+var errPortableUnavailable = errors.New("This vault is unavailable. Reconnect the drive at its original location. If the vault moved, quit this window first, then use Open another vault in a new window.")
 
 func (d *Desktop) start(ctx context.Context) {
 	d.ctx = ctx
@@ -137,6 +138,11 @@ func (d *Desktop) Open(name, password, confirm string, create bool) error {
 	if d.session != nil {
 		return errors.New("vault already unlocked")
 	}
+	// A portable window was opened for an existing vault. Losing the volume
+	// or moving its directory must never turn this window into first-run setup.
+	if d.portable && (create || !vault.HasHeader(d.path)) {
+		return errPortableUnavailable
+	}
 	var v *vault.Vault
 	var err error
 	if create {
@@ -176,7 +182,11 @@ func (d *Desktop) State() (View, error) {
 	v := View{Phase: "locked", Theme: "system", Minutes: d.minutes}
 	if d.session == nil {
 		v.RestoreWarning = d.restoreWarning
-		if _, err := os.Stat(d.path); errors.Is(err, os.ErrNotExist) {
+		if d.portable {
+			if !vault.HasHeader(d.path) {
+				v.RestoreWarning = errPortableUnavailable.Error()
+			}
+		} else if _, err := os.Lstat(d.path); errors.Is(err, os.ErrNotExist) {
 			v.Phase = "new"
 			v.StartRestore = d.startRestore
 		}
@@ -422,7 +432,7 @@ func (d *Desktop) FinishRestore(accept bool) error {
 	if !accept {
 		return d.discardRestore()
 	}
-	if d.staging == "" {
+	if d.portable || d.staging == "" {
 		return errors.New("review a backup first")
 	}
 	if _, err := os.Lstat(d.path); !errors.Is(err, os.ErrNotExist) {

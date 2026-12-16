@@ -25,7 +25,7 @@ type Selection struct {
 	All           bool         `json:"all"`
 	Conversations []string     `json:"conversations"`
 	PickedFiles   []FileChoice `json:"pickedFiles"`             // nil includes all available files when Attachments is enabled.
-	OmitEnvelopes []FileChoice `json:"omitEnvelopes,omitempty"` // Only missing outgoing copies identified by the catalog.
+	OmitEnvelopes []FileChoice `json:"omitEnvelopes,omitempty"` // Only missing or damaged exports identified by the catalog.
 	Revision      *string      `json:"revision,omitempty"`
 	Attachments   bool         `json:"attachments"`
 	Drafts        bool         `json:"drafts"`
@@ -76,6 +76,10 @@ const maxManifest = 64 << 20
 var errManifestLimit = errors.New("selection exceeds 64 MiB metadata limit")
 var ErrBackupChanged = errors.New("vault contents changed. Review the backup again")
 
+func unavailableExport(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, vault.ErrDamagedBlob)
+}
+
 // A backup row is a JSON array of base64 strings. Count without creating a
 // second copy of its contents. Omitted (nil) columns encode as null.
 func encodedRowSize(row [][]byte) int64 {
@@ -114,7 +118,7 @@ func (c *Chat) scanBackupRows(table, key, order string, all bool, ids map[string
 	return nil
 }
 
-func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (backupData, Summary, error) {
+func (c *Chat) snapshot(ctx context.Context, s Selection, retainRows bool, catalog *BackupCatalog) (backupData, Summary, error) {
 	b := backupData{Version: 1, Identity: c.Bundle, Keys: c.keys}
 	summary := Summary{Name: c.Self.Name, ConversationBytes: map[string]int64{}}
 	base, err := json.Marshal(b)
@@ -129,6 +133,9 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 	// The empty snapshot encodes each nil list as null. Its first item
 	// replaces null with [item]; later items add a comma and the item.
 	reserveItem := func(size int64, count int) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if count == 0 {
 			size -= 2
 		} else {
@@ -226,11 +233,21 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 		if len(r[6]) > 0 {
 			blob := string(r[6])
 			if complete && omit[FileChoice{Contact: peer, Blob: blob}] {
-				// A missing export must never silently remove another message's
-				// copy, or a file that has since been recovered.
-				if _, err := c.Vault.StoredBlobSize(blob); err == nil {
+				// Reauthenticate a previously damaged copy at save time, even
+				// if a repair preserved its size and modification time.
+				_, err := c.Vault.BlobSize(blob)
+				if retainRows && errors.Is(err, vault.ErrDamagedBlob) {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					err = c.Vault.ReadBlob(blob, &progressWriter{ctx: ctx, dst: io.Discard})
+					if cancelled := ctx.Err(); cancelled != nil {
+						return cancelled
+					}
+				}
+				if err == nil {
 					return ErrBackupChanged
-				} else if !errors.Is(err, os.ErrNotExist) {
+				} else if !unavailableExport(err) {
 					return err
 				}
 				complete = false
@@ -305,7 +322,7 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 		peer := file.contact
 		n, err := c.Vault.BlobSize(id)
 		if err != nil {
-			if file.envelope && errors.Is(err, os.ErrNotExist) {
+			if file.envelope && unavailableExport(err) {
 				if catalog == nil {
 					return b, summary, ErrBackupChanged
 				}
@@ -352,7 +369,7 @@ func (c *Chat) preview(s Selection, catalog *BackupCatalog) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	_, summary, err := c.snapshot(s, false, catalog)
+	_, summary, err := c.snapshot(context.Background(), s, false, catalog)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -402,6 +419,9 @@ func (w *progressWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 func (c *Chat) Backup(ctx context.Context, password string, s Selection, out io.Writer, progress func(int64)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := c.Vault.CheckPassword(password); err != nil {
 		return err
 	}
@@ -409,7 +429,13 @@ func (c *Chat) Backup(ctx context.Context, password string, s Selection, out io.
 		if _, err := c.checkBackupRevision(s.Revision); err != nil {
 			return err
 		}
-		b, _, err := c.snapshot(s, true, nil)
+		b, _, err := c.snapshot(ctx, s, true, nil)
+		if err != nil {
+			return err
+		}
+		// Reject records the restore path would refuse before publishing
+		// a backup. The sizes also distinguish exports from user attachments.
+		sizes, err := b.validateRecords(c.Self)
 		if err != nil {
 			return err
 		}
@@ -449,12 +475,21 @@ func (c *Chat) Backup(ctx context.Context, password string, s Selection, out io.
 		for _, id := range b.Files {
 			n, err := c.Vault.BlobSize(id)
 			if err != nil {
+				if sizes[id] < 0 && unavailableExport(err) {
+					return ErrBackupChanged
+				}
 				return err
+			}
+			if sizes[id] >= 0 && sizes[id] != n {
+				return errors.New("attachment size differs from its backup record")
 			}
 			if err = writeHeader(id, n); err != nil {
 				return err
 			}
 			if err = c.Vault.ReadBlob(id, t); err != nil {
+				if sizes[id] < 0 && unavailableExport(err) {
+					return errors.Join(ErrBackupChanged, err)
+				}
 				return err
 			}
 		}

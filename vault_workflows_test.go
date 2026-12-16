@@ -13,6 +13,46 @@ import (
 	"securechat/internal/vault"
 )
 
+func TestMovedPortableVaultStaysLocked(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "portable")
+	moved := filepath.Join(root, "renamed")
+	const password = "test password"
+	creator := &Desktop{path: path}
+	if err := creator.Open("Owner", password, password, true); err != nil {
+		t.Fatal(err)
+	}
+	id := creator.session.Self.ID
+	creator.closeSession()
+	d := &Desktop{path: path, portable: true, emit: func(string, ...any) bool { return true }}
+	defer d.closeSession()
+	if err := d.Open("", password, "", false); err != nil {
+		t.Fatal(err)
+	}
+	d.Lock()
+	if err := os.Rename(path, moved); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := d.State(); err != nil || state.Phase != "locked" || state.RestoreWarning == "" {
+		t.Fatal("moving a portable vault exposed setup", state.Phase, err)
+	}
+	if err := d.Open("Replacement", password, password, true); !errors.Is(err, errPortableUnavailable) {
+		t.Fatal("allowed a replacement identity", err)
+	}
+	if _, err := d.ReviewRestore(password); err == nil {
+		t.Fatal("offered restore at the old location")
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("recreated the missing vault directory", err)
+	}
+	if err := os.Rename(moved, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Open("", password, "", false); err != nil || d.session.Self.ID != id {
+		t.Fatal("could not reconnect the original identity", err)
+	}
+}
+
 func TestChooseVaultFromLockScreen(t *testing.T) {
 	root := t.TempDir()
 	source, err := resolveProfile(root, "alice")

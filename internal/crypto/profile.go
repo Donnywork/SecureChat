@@ -20,31 +20,49 @@ const (
 	digestOID = "2.16.840.1.101.3.4.2.3"
 )
 
-// HasExchangePrefix recognizes a CMS ContentInfo by its leading contentType.
-// The caller supplies only the file prefix. Full CMS validation follows import classification.
-func HasExchangePrefix(prefix []byte) bool {
+type ExchangeKind int
+
+const (
+	UnknownExchange ExchangeKind = iota
+	SignedIdentity
+	EncryptedMessage
+)
+
+// ExchangePrefix reports the CMS type and declared total DER length so the
+// importer can apply the appropriate bound before reading the complete file.
+// Full CMS validation still follows classification.
+func ExchangePrefix(prefix []byte) (ExchangeKind, int64) {
 	if len(prefix) < 2 || prefix[0] != byte(der.SEQUENCE) {
-		return false
+		return UnknownExchange, 0
 	}
+	start := len(prefix)
 	length := uint32(prefix[1])
 	prefix = prefix[2:]
 	if length >= 128 {
 		width := int(length & 0x7f)
 		// Four length octets cover the largest supported exchange.
 		if width == 0 || width > 4 || len(prefix) < width || prefix[0] == 0 {
-			return false
+			return UnknownExchange, 0
 		}
 		length = 0
 		for _, b := range prefix[:width] {
 			length = length<<8 | uint32(b)
 		}
 		if length < 128 {
-			return false
+			return UnknownExchange, 0
 		}
 		prefix = prefix[width:]
 	}
+	size := int64(start-len(prefix)) + int64(length)
 	fields := cryptobyte.String(prefix[:min(int64(length), int64(len(prefix)))])
-	return oid(&fields, signedOID, authOID)
+	signed := fields
+	if oid(&signed, signedOID) {
+		return SignedIdentity, size
+	}
+	if oid(&fields, authOID) {
+		return EncryptedMessage, size
+	}
+	return UnknownExchange, 0
 }
 
 func oid(s *cryptobyte.String, allowed ...string) bool {

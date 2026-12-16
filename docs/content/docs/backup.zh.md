@@ -14,7 +14,9 @@ weight: 30
 
 如果草稿修改保存失败，请先修正内容或点击 **Discard edit** 放弃本次修改，再备份这份草稿。也可以取消勾选 **Drafts in selected conversations** 或排除该对话。
 
-如果发出消息的加密导出文件丢失，请核对联系人和时间。勾选 **Keep the messages without their export files** 可以保留消息正文和已选附件。恢复后，这些消息会显示 **Export unavailable**，其他完整消息仍可导出。
+如果发出消息的加密导出文件丢失或损坏，请核对联系人和时间。勾选 **Keep the messages without their export files** 可以保留消息正文和已选附件。这些消息会显示 **Export unavailable**，其他完整消息仍可导出。
+
+有些损坏只有在保存备份时读取文件才能发现。如果保存因此中断，请再次点击 **Review selection**。如果在保存前找回原文件，请重新审核，以便将原文件一并备份。
 
 如果文件已经存在，应用会显示完整路径、大小和修改时间。确认要覆盖的文件后再点击 **Replace**。要保留旧备份，请点击 **Cancel** 并选择新文件名。
 

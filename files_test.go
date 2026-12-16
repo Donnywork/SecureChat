@@ -143,6 +143,27 @@ func TestMixedFileDrop(t *testing.T) {
 	if !slices.Equal(report, want) {
 		t.Fatalf("batch report %q", report)
 	}
+	packetBytes, err := os.ReadFile(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := d.importBatch([]string{
+		write("message.pqbackup", packetBytes),
+		write("identity.pqbatch", carol.Bundle),
+		write("armor.pqbatch", pem.EncodeToMemory(&pem.Block{Type: "PQ MESSAGE", Bytes: packetBytes})),
+		write("backup.pqbatch", []byte(vault.BackupMagic)),
+		write("identity.bin", append(bytes.Clone(carol.Bundle), make([]byte, chat.MaxIdentity)...)),
+		write("truncated.bin", packetBytes[:len(packetBytes)-1]),
+		write("broken.pqidentity", []byte("invalid")),
+	})
+	if !slices.Equal(renamed, []string{
+		"Duplicate · Alice", "Approval required", "Duplicate · Alice",
+		"choose Restore a backup in Backup or on the lock screen",
+		"exchange file exceeds size limit", "exchange file length does not match its header",
+		"invalid identity or encrypted message",
+	}) {
+		t.Fatal("incorrect routing or size checks for renamed files", renamed)
+	}
 	for _, sender := range []*chat.Chat{alice, carol} {
 		m, err := bob.Messages(sender.Self.ID)
 		if err != nil || len(m) != 1 || m[0].Text != sender.Self.Name {

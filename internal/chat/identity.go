@@ -40,7 +40,7 @@ type Chat struct {
 	keys   pq.Keys
 }
 
-const maxIdentity = 64 << 10
+const MaxIdentity = 64 << 10
 const utcLayout = "2006-01-02T15:04:05.000000000Z"
 
 func timestamp() string { return time.Now().UTC().Format(utcLayout) }
@@ -60,7 +60,7 @@ func InspectIdentity(bundle []byte) (Identity, Contact, error) {
 func inspectIdentity(bundle []byte, archived bool) (Identity, Contact, error) {
 	var i Identity
 	var c Contact
-	if len(bundle) > maxIdentity {
+	if len(bundle) > MaxIdentity {
 		return i, c, pq.ErrProfile
 	}
 	verify, validate := pq.Verify, pq.Validate

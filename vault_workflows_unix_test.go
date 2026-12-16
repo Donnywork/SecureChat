@@ -14,6 +14,36 @@ import (
 	"securechat/internal/profilelock"
 )
 
+func TestMovedVaultKeepsWindowLockUntilQuit(t *testing.T) {
+	root := t.TempDir()
+	owner := backupDesktop(t, "Owner", filepath.Join(t.TempDir(), "backup"))
+	owner.Lock()
+	lock, err := profilelock.Acquire(owner.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lock.Close() })
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(owner.path, moved); err != nil {
+		t.Fatal(err)
+	}
+	launched := false
+	d := &Desktop{
+		dataRoot: root, path: filepath.Join(root, "vault"),
+		pickVaultFile: func() (string, error) { return filepath.Join(moved, "bootstrap"), nil },
+		launchWindow:  func(...string) error { launched = true; return nil },
+	}
+	if err := d.ChooseVault(); err == nil || launched {
+		t.Fatal("opened a moved vault while its original window still held the lock")
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ChooseVault(); err != nil || !launched {
+		t.Fatal("could not reopen the moved vault after quitting", err)
+	}
+}
+
 func TestManagedProfilesCannotShareUnlockedVault(t *testing.T) {
 	root := t.TempDir()
 	first, err := resolveProfile(root, "first")

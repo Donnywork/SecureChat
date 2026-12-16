@@ -28,6 +28,8 @@ Check the profile name in each window title. Enter Alice or Bob as the display n
 
 To open an existing vault, choose **Open another vault…** on the lock or setup screen. Select the file named `bootstrap` inside its vault folder, then enter that vault’s master password in the new window. Keep `bootstrap`, `history`, and `files/` together when moving a vault.
 
+If a portable drive disconnects while the window is locked, reconnect it at the original location. If you moved the vault, quit its original window first to release the lock. Launch Secure Chat again and choose **Open another vault…** to select `bootstrap` at the new location.
+
 New vaults follow your system appearance. Choose **Settings → Appearance** to select **Light**, **Dark**, or **Follow system**.
 
 ## Exchange identities
