@@ -50,7 +50,7 @@ type Desktop struct {
 }
 type backupReview struct {
 	selection chat.Selection
-	changes   int64
+	revision  string
 }
 type approval struct {
 	Candidate chat.Contact `json:"candidate"`
@@ -72,7 +72,7 @@ type View struct {
 	BackupReviewed bool           `json:"backupReviewed"`
 	RestoreWarning string         `json:"restoreWarning,omitempty"`
 	StartRestore   bool           `json:"startRestore,omitempty"`
-	BackupRevision int64          `json:"backupRevision"`
+	BackupRevision string         `json:"backupRevision"`
 }
 
 var errLocked = errors.New("unlock your vault first")
@@ -184,11 +184,18 @@ func (d *Desktop) State() (View, error) {
 	}
 	c := d.session
 	v.Phase = "open"
-	v.BackupRevision = c.Vault.DB.TotalChanges()
-	v.BackupReviewed = d.review != nil && d.review.changes == v.BackupRevision
+	var err error
+	v.BackupRevision, err = c.Vault.DB.Revision()
+	if err != nil {
+		d.review = nil
+		return v, err
+	}
+	if d.review != nil && d.review.revision != v.BackupRevision {
+		d.review = nil
+	}
+	v.BackupReviewed = d.review != nil
 	v.Active = d.active
 	v.Self = c.Self
-	var err error
 	if v.Contacts, err = c.Contacts(); err != nil {
 		return v, err
 	}
@@ -352,17 +359,22 @@ func (d *Desktop) Backup(password string, s chat.Selection, destination string) 
 		if destination == "" || destination != d.backupTarget.path {
 			return errors.New("choose a backup save location first")
 		}
-		// Hold the session mutex from this check through the snapshot. A drop
-		// can change the vault while the user reviews the selected contents.
-		if d.review == nil || d.review.changes != c.Vault.DB.TotalChanges() || !reflect.DeepEqual(d.review.selection, s) {
+		if d.review == nil || !reflect.DeepEqual(d.review.selection, s) {
 			d.review = nil
 			return errors.New("review the current backup selection before saving")
 		}
+		// Save the frozen selection. Check its recorded revision inside the
+		// transaction even if the caller reviewed without a catalog revision.
+		s = d.review.selection
+		s.Revision = &d.review.revision
 		ctx, end := d.job()
 		defer end()
 		if err := d.backupTarget.save(ctx, d.dataRoot, func(w io.Writer) error {
 			return c.Backup(ctx, password, s, w, d.progress())
 		}); err != nil {
+			if errors.Is(err, chat.ErrBackupChanged) {
+				d.review = nil
+			}
 			return err
 		}
 		d.backupTarget = saveTarget{}

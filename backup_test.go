@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -114,7 +115,14 @@ func TestBackupRequiresCurrentReview(t *testing.T) {
 	if err := d.Text(peer.Self.ID, "two"); err != nil {
 		t.Fatal(err)
 	}
-	reject(s)
+	// Save without refreshing State or supplying a catalog revision. The
+	// desktop must still enforce the review inside the save transaction.
+	if err := d.Backup("test password", s, path); !errors.Is(err, chat.ErrBackupChanged) || d.review != nil {
+		t.Fatal("stale review was not invalidated", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != "late.txt" {
+		t.Fatal("stale save left backup data behind", entries, err)
+	}
 	review()
 	if err := d.Backup("wrong", s, path); err == nil {
 		t.Fatal("accepted wrong password")

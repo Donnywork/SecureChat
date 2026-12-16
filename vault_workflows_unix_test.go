@@ -11,7 +11,52 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"securechat/internal/profilelock"
 )
+
+func TestManagedProfilesCannotShareUnlockedVault(t *testing.T) {
+	root := t.TempDir()
+	first, err := resolveProfile(root, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias, err := resolveProfile(root, "alias")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []launchProfile{first, alias} {
+		lock, err := profilelock.Acquire(p.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+	}
+	const password = "test password"
+	owner := &Desktop{path: first.vault, emit: func(string, ...any) bool { return true }}
+	if err := owner.Open("Owner", password, password, true); err != nil {
+		t.Fatal(err)
+	}
+	defer owner.closeSession()
+	id := owner.session.Self.ID
+	if err := os.Symlink(first.vault, alias.vault); err != nil {
+		t.Fatal(err)
+	}
+	second := &Desktop{path: alias.vault}
+	defer second.closeSession()
+	if err := second.Open("", password, "", false); !errors.Is(err, profilelock.ErrInUse) {
+		t.Fatal("expected the shared vault to be busy", err)
+	}
+	owner.Lock()
+	if err := second.Open("", password, "", false); err != nil {
+		t.Fatal("locking the first session did not release the vault", err)
+	}
+	if second.session.Self.ID != id {
+		t.Fatal("alias opened a different identity")
+	}
+	if err := owner.Open("", password, "", false); !errors.Is(err, profilelock.ErrInUse) {
+		t.Fatal("opening through an alias did not lock the vault", err)
+	}
+}
 
 func TestReviewRestoreRejectsPipe(t *testing.T) {
 	dir := t.TempDir()

@@ -79,10 +79,18 @@ func (d *DB) Close() {
 	}
 }
 
-// TotalChanges tracks writes on this vault's single connection, including
-// changes that leave row counts and serialized sizes unchanged.
-func (d *DB) TotalChanges() int64 {
-	return int64(C.sqlite3_total_changes64(d.handle))
+// Revision is comparable only within this connection's lifetime. SQLite's
+// total_changes counts our writes, while data_version detects other writers.
+// Keep the pair opaque so it survives a round trip through JavaScript.
+func (d *DB) Revision() (string, error) {
+	rows, err := d.Query("PRAGMA data_version")
+	if err != nil {
+		return "", err
+	}
+	if len(rows) != 1 || len(rows[0]) != 1 || len(rows[0][0]) == 0 {
+		return "", errors.New("cannot determine database revision")
+	}
+	return fmt.Sprintf("%d:%s", int64(C.sqlite3_total_changes64(d.handle)), rows[0][0]), nil
 }
 
 // Query copies each column's SQLite byte representation before stepping. User

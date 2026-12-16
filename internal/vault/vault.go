@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tink-crypto/tink-go/v2/streamingaead/subtle"
+	"securechat/internal/profilelock"
 	"securechat/internal/storage"
 )
 
@@ -18,6 +19,7 @@ type Vault struct {
 	Dir    string
 	DB     *storage.DB
 	master []byte
+	lock   *os.File
 }
 
 func RandomID() string {
@@ -55,7 +57,7 @@ func Create(path, password string, initialize func(*Vault) error) (*Vault, error
 	if err = os.Mkdir(filepath.Join(stage, "files"), 0700); err != nil {
 		return nil, err
 	}
-	v, err := openMaster(stage, master, true)
+	v, err := openLocked(stage, func(v *Vault) error { return v.openMaster(master, true) })
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +69,7 @@ func Create(path, password string, initialize func(*Vault) error) (*Vault, error
 	if err = PublishVault(stage, path); err != nil {
 		return nil, err
 	}
-	return openMaster(path, master, false)
+	return openLocked(path, func(v *Vault) error { return v.openMaster(master, false) })
 }
 
 func PublishVault(stage, path string) error {
@@ -77,25 +79,54 @@ func PublishVault(stage, path string) error {
 	return publish(stage, path, false)
 }
 func Open(path, password string) (*Vault, error) {
-	header, err := readHeader(path)
-	if err != nil {
-		return nil, err
-	}
-	master, err := Unwrap(vaultMagic, password, header)
-	if err != nil {
-		return nil, err
-	}
-	defer clear(master)
-	return openMaster(path, master, false)
+	return openLocked(path, func(v *Vault) error {
+		header, err := readHeader(v.Dir)
+		if err != nil {
+			return err
+		}
+		master, err := Unwrap(vaultMagic, password, header)
+		if err != nil {
+			return err
+		}
+		defer clear(master)
+		return v.openMaster(master, false)
+	})
 }
-func openMaster(path string, master []byte, create bool) (*Vault, error) {
+
+// Resolve the directory once so the database, bootstrap and attachments all
+// use the path we locked, even if a profile symlink is subsequently changed.
+func openLocked(path string, open func(*Vault) error) (*Vault, error) {
+	dir, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	// Avoid creating a lock file in an unrelated directory if the vault moved.
+	if info, err := os.Lstat(filepath.Join(dir, "bootstrap")); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, ErrUnlock
+	}
+	lock, err := profilelock.AcquireVault(dir)
+	if err != nil {
+		return nil, err
+	}
+	v := &Vault{Dir: dir, lock: lock}
+	if err := open(v); err != nil {
+		v.Close()
+		return nil, err
+	}
+	return v, nil
+}
+func (v *Vault) openMaster(master []byte, create bool) error {
 	key := derived(master, "database")
 	defer clear(key)
-	db, err := storage.Open(filepath.Join(path, "history"), key, create)
+	db, err := storage.Open(filepath.Join(v.Dir, "history"), key, create)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return &Vault{path, db, append([]byte(nil), master...)}, nil
+	v.DB = db
+	v.master = append([]byte(nil), master...)
+	return nil
 }
 func (v *Vault) Close() {
 	if v.DB != nil {
@@ -104,6 +135,10 @@ func (v *Vault) Close() {
 	}
 	clear(v.master)
 	v.master = nil
+	if v.lock != nil {
+		v.lock.Close()
+		v.lock = nil
+	}
 }
 func (v *Vault) ChangePassword(old, next string) error {
 	if err := v.CheckPassword(old); err != nil {

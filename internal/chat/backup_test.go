@@ -11,8 +11,53 @@ import (
 	"strings"
 	"testing"
 
+	"securechat/internal/storage"
 	"securechat/internal/vault"
 )
+
+func TestBackupRejectsExternalDraftAfterReview(t *testing.T) {
+	owner, peer := person(t, "Owner"), person(t, "Peer")
+	// Give the fixture a scratch SQLCipher database with a known test key.
+	// A second connection models a writer that predates the vault lock.
+	path := filepath.Join(t.TempDir(), "history")
+	key := make([]byte, 32)
+	db, err := storage.Open(path, key, true)
+	must(t, err)
+	owner.Vault.DB.Close()
+	owner.Vault.DB = db
+	must(t, InitWithKeys(owner.Vault, owner.Bundle, owner.keys))
+	must(t, owner.Accept(peer.Bundle))
+	writer, err := storage.Open(path, key, false)
+	must(t, err)
+	defer writer.Close()
+	other := &Chat{Vault: &vault.Vault{DB: writer}}
+
+	s := Selection{Conversations: []string{peer.Self.ID}, Drafts: true}
+	catalog, err := owner.BackupCatalog(nil)
+	must(t, err)
+	s.Revision = &catalog.Revision
+	review, err := owner.Estimate(s)
+	must(t, err)
+	if review.Drafts != 0 || review.Revision != catalog.Revision {
+		t.Fatal("unexpected initial review", review)
+	}
+	must(t, other.SetText(peer.Self.ID, "private draft added after review"))
+	var out bytes.Buffer
+	if err := owner.Backup(t.Context(), "test password", s, &out, nil); !errors.Is(err, ErrBackupChanged) || out.Len() != 0 {
+		t.Fatalf("stale review wrote %d bytes, error %v", out.Len(), err)
+	}
+	if _, err := owner.Estimate(s); !errors.Is(err, ErrBackupChanged) {
+		t.Fatal("accepted stale catalog", err)
+	}
+	s.Revision = nil
+	fresh, err := owner.Estimate(s)
+	must(t, err)
+	if fresh.Drafts != 1 || fresh.Revision == review.Revision {
+		t.Fatal("new review missed the external draft", fresh)
+	}
+	s.Revision = &fresh.Revision
+	must(t, owner.Backup(t.Context(), "test password", s, &out, nil))
+}
 
 func TestBackupRestore(t *testing.T) {
 	a, b := person(t, "Alice"), person(t, "Bob")
@@ -396,7 +441,7 @@ func TestBackupRecoversHistoryWithMissingEnvelope(t *testing.T) {
 		t.Fatal("missing outgoing copy not identified", catalog)
 	}
 	s := Selection{Conversations: []string{id}, Drafts: true, Attachments: true, PickedFiles: []FileChoice{}, Revision: &catalog.Revision}
-	if _, err := owner.Estimate(s); !errors.Is(err, errBackupChanged) {
+	if _, err := owner.Estimate(s); !errors.Is(err, ErrBackupChanged) {
 		t.Fatal("silently dropped an unreviewed outgoing copy", err)
 	}
 	s.OmitEnvelopes = catalog.MissingEnvelopes
@@ -409,12 +454,12 @@ func TestBackupRecoversHistoryWithMissingEnvelope(t *testing.T) {
 	var out bytes.Buffer
 	other := filepath.Join(owner.Vault.Dir, "files", string(rows[1][0]))
 	must(t, os.Rename(other, other+".lost"))
-	if err := owner.Backup(t.Context(), "test password", s, &out, nil); !errors.Is(err, errBackupChanged) || out.Len() != 0 {
+	if err := owner.Backup(t.Context(), "test password", s, &out, nil); !errors.Is(err, ErrBackupChanged) || out.Len() != 0 {
 		t.Fatal("silently omitted a second copy that disappeared after review", err)
 	}
 	must(t, os.Rename(other+".lost", other))
 	must(t, os.Rename(path+".lost", path))
-	if err := owner.Backup(t.Context(), "test password", s, &out, nil); !errors.Is(err, errBackupChanged) || out.Len() != 0 {
+	if err := owner.Backup(t.Context(), "test password", s, &out, nil); !errors.Is(err, ErrBackupChanged) || out.Len() != 0 {
 		t.Fatal("omitted a copy that is now available", err)
 	}
 	must(t, os.Rename(path, path+".lost"))

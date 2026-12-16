@@ -26,7 +26,7 @@ type Selection struct {
 	Conversations []string     `json:"conversations"`
 	PickedFiles   []FileChoice `json:"pickedFiles"`             // nil includes all available files when Attachments is enabled.
 	OmitEnvelopes []FileChoice `json:"omitEnvelopes,omitempty"` // Only missing outgoing copies identified by the catalog.
-	Revision      *int64       `json:"revision,omitempty"`
+	Revision      *string      `json:"revision,omitempty"`
 	Attachments   bool         `json:"attachments"`
 	Drafts        bool         `json:"drafts"`
 	Settings      bool         `json:"settings"`
@@ -42,7 +42,7 @@ type BackupFile struct {
 }
 type BackupCatalog struct {
 	MissingEnvelopes  []FileChoice     `json:"missingEnvelopes,omitempty"`
-	Revision          int64            `json:"revision"`
+	Revision          string           `json:"revision"`
 	UnknownSizes      map[string]bool  `json:"unknownSizes,omitempty"`
 	Files             []BackupFile     `json:"files"`
 	ConversationBytes map[string]int64 `json:"conversationBytes"`
@@ -54,7 +54,7 @@ type MissingExport struct {
 type Summary struct {
 	MissingExports    []MissingExport  `json:"missingExports,omitempty"`
 	ConversationBytes map[string]int64 `json:"conversationBytes,omitempty"`
-	Revision          int64            `json:"revision"`
+	Revision          string           `json:"revision"`
 	Attachments       int              `json:"attachments"`
 	Name              string           `json:"name"`
 	Contacts          int              `json:"contacts"`
@@ -74,7 +74,7 @@ type backupData struct {
 const maxManifest = 64 << 20
 
 var errManifestLimit = errors.New("selection exceeds 64 MiB metadata limit")
-var errBackupChanged = errors.New("vault contents changed. Review the backup again")
+var ErrBackupChanged = errors.New("vault contents changed. Review the backup again")
 
 // A backup row is a JSON array of base64 strings. Count without creating a
 // second copy of its contents. Omitted (nil) columns encode as null.
@@ -229,7 +229,7 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 				// A missing export must never silently remove another message's
 				// copy, or a file that has since been recovered.
 				if _, err := c.Vault.StoredBlobSize(blob); err == nil {
-					return errBackupChanged
+					return ErrBackupChanged
 				} else if !errors.Is(err, os.ErrNotExist) {
 					return err
 				}
@@ -307,7 +307,7 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 		if err != nil {
 			if file.envelope && errors.Is(err, os.ErrNotExist) {
 				if catalog == nil {
-					return b, summary, errBackupChanged
+					return b, summary, ErrBackupChanged
 				}
 				catalog.MissingEnvelopes = append(catalog.MissingEnvelopes, FileChoice{Contact: peer, Blob: id})
 			}
@@ -344,30 +344,41 @@ func (c *Chat) snapshot(s Selection, retainRows bool, catalog *BackupCatalog) (b
 	summary.Files = len(files)
 	return b, summary, nil
 }
-func (c *Chat) Estimate(s Selection) (Summary, error) {
+
+// The preview reads several tables. Reject a catalog or review that spans a
+// commit instead of assigning the final revision to a mixed snapshot.
+func (c *Chat) preview(s Selection, catalog *BackupCatalog) (Summary, error) {
 	revision, err := c.checkBackupRevision(s.Revision)
 	if err != nil {
 		return Summary{}, err
 	}
-	_, summary, err := c.snapshot(s, false, nil)
-	summary.Revision = revision
+	_, summary, err := c.snapshot(s, false, catalog)
+	if err != nil {
+		return Summary{}, err
+	}
+	summary.Revision, err = c.checkBackupRevision(&revision)
 	return summary, err
+}
+
+func (c *Chat) Estimate(s Selection) (Summary, error) {
+	return c.preview(s, nil)
 }
 
 func (c *Chat) BackupCatalog(conversations []string) (BackupCatalog, error) {
 	catalog := BackupCatalog{UnknownSizes: map[string]bool{}}
-	_, summary, err := c.snapshot(Selection{All: conversations == nil, Conversations: conversations, Attachments: true, Drafts: true}, false, &catalog)
-	if err == nil {
-		catalog.Revision, err = c.checkBackupRevision(nil)
-	}
+	summary, err := c.preview(Selection{All: conversations == nil, Conversations: conversations, Attachments: true, Drafts: true}, &catalog)
+	catalog.Revision = summary.Revision
 	catalog.ConversationBytes = summary.ConversationBytes
 	return catalog, err
 }
 
-func (c *Chat) checkBackupRevision(expected *int64) (int64, error) {
-	revision := c.Vault.DB.TotalChanges()
+func (c *Chat) checkBackupRevision(expected *string) (string, error) {
+	revision, err := c.Vault.DB.Revision()
+	if err != nil {
+		return "", err
+	}
 	if expected != nil && revision != *expected {
-		return 0, errBackupChanged
+		return "", ErrBackupChanged
 	}
 	return revision, nil
 }
