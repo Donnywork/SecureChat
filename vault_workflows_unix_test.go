@@ -44,6 +44,47 @@ func TestMovedVaultKeepsWindowLockUntilQuit(t *testing.T) {
 	}
 }
 
+func TestManagedProfileRejectsSharedAttachmentDirectory(t *testing.T) {
+	all := filepath.Join(t.TempDir(), "backup")
+	a, b := backupDesktop(t, "First", all), backupDesktop(t, "Second", all)
+	peer := b.session.Self.ID
+	if err := a.session.Accept(b.session.Bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.session.Attach(peer, "note", strings.NewReader("hello"), 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.session.Post(peer); err != nil {
+		t.Fatal(err)
+	}
+	b.Lock()
+	linked := filepath.Join(b.path, "files")
+	if err := os.Rename(linked, linked+".original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(a.path, "files"), linked); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Open("", "test password", "", false); err == nil {
+		t.Fatal("opened a redirected attachment directory")
+	}
+	a.Lock()
+	if err := b.Open("", "test password", "", false); err == nil {
+		t.Fatal("accepted a redirected directory when the owner was closed")
+	}
+	if err := a.Open("", "test password", "", false); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := a.session.Messages(peer)
+	if err != nil || len(rows) != 1 || rows[0].MissingEnvelope {
+		t.Fatal("lost the original export", err)
+	}
+	var data strings.Builder
+	if err := a.session.Vault.ReadBlob(rows[0].Files[0].Blob, &data); err != nil || data.String() != "hello" {
+		t.Fatal("lost the original attachment", err)
+	}
+}
+
 func TestManagedProfilesCannotShareUnlockedVault(t *testing.T) {
 	root := t.TempDir()
 	first, err := resolveProfile(root, "first")

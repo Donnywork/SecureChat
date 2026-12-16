@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -225,10 +226,12 @@ func TestBackupSelectionResourceLimit(t *testing.T) {
 	must(t, owner.Accept(large.Bundle))
 	_ = send(t, owner, small, "keep this message")
 	db := owner.Vault.DB
-	message := Message{Sender: owner.Self.ID, SignFP: owner.Self.SignFP, State: "Encrypted", Text: strings.Repeat("x", 1<<20)}
+	message := Message{Sender: owner.Self.ID, SignFP: owner.Self.SignFP, State: "Encrypted"}
+	payload := strings.Repeat("x", (1<<20)-2)
 	// 48 MiB of text alone consumes 64 MiB after the backup encodes its rows as base64.
 	must(t, db.Transaction(func() error {
 		for i := range 48 {
+			message.Text = fmt.Sprintf("%02d", i) + payload
 			message.ID = vault.RandomID()
 			message.Created = fmt.Sprintf("2026-01-01T00:00:%02d.000000000Z", i)
 			if err := owner.insert(large.Self.ID, message, [32]byte{}, "", 0); err != nil {
@@ -237,8 +240,67 @@ func TestBackupSelectionResourceLimit(t *testing.T) {
 		}
 		return nil
 	}))
-	// Accessing the final body raises a SQLite error. A small selection must skip
-	// it in SQL, and an oversized selection must stop stepping before it reaches it.
+	t.Run("large conversation round trip", func(t *testing.T) {
+		s := Selection{Conversations: []string{large.Self.ID, small.Self.ID}, Attachments: true}
+		estimate, err := owner.Estimate(s)
+		must(t, err)
+		if !estimate.StreamedText || estimate.Messages != 49 || estimate.Attachments != 1 {
+			t.Fatal(estimate)
+		}
+		s.Revision = &estimate.Revision
+		out, err := os.CreateTemp(t.TempDir(), "backup")
+		must(t, err)
+		defer out.Close()
+		must(t, owner.Backup(t.Context(), "test password", s, out, nil))
+		info, err := out.Stat()
+		must(t, err)
+		if estimate.Bytes != info.Size() {
+			t.Fatalf("estimated %d bytes, wrote %d", estimate.Bytes, info.Size())
+		}
+		_, err = out.Seek(0, 0)
+		must(t, err)
+		path := filepath.Join(t.TempDir(), "restored")
+		restored, err := Restore(t.Context(), path, "test password", out, nil)
+		must(t, err)
+		if !restored.StreamedText || restored.Bytes != estimate.Bytes || restored.Messages != 49 || restored.Attachments != 1 {
+			t.Fatal(restored)
+		}
+		v, err := vault.Open(path, "test password")
+		must(t, err)
+		defer v.Close()
+		count := 0
+		must(t, v.DB.Scan("SELECT body FROM messages WHERE contact=? ORDER BY created", 0, func(row [][]byte) error {
+			var m Message
+			if decode(row[0], &m) != nil || m.Text != fmt.Sprintf("%02d", count)+payload {
+				return fmt.Errorf("incorrect text for message %d", count)
+			}
+			count++
+			return nil
+		}, large.Self.ID))
+		if count != 48 {
+			t.Fatal(count)
+		}
+		rows, err := v.DB.Query("SELECT body FROM messages WHERE contact=?", small.Self.ID)
+		must(t, err)
+		var m Message
+		if len(rows) != 1 || decode(rows[0][0], &m) != nil || m.Text != "keep this message" || len(m.Files) != 1 {
+			t.Fatal("lost the second conversation or its attachment")
+		}
+		var file bytes.Buffer
+		must(t, v.ReadBlob(m.Files[0].Blob, &file))
+		if !bytes.Equal(file.Bytes(), []byte{0, 255}) {
+			t.Fatal("changed attachment contents")
+		}
+		broken := filepath.Join(t.TempDir(), "truncated")
+		if _, err := Restore(t.Context(), broken, "test password", io.NewSectionReader(out, 0, info.Size()-1), nil); err == nil {
+			t.Fatal("restored an incomplete encrypted text stream")
+		}
+		if _, err := os.Lstat(broken); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("published a partial vault", err)
+		}
+	})
+	// A small selection must skip the invalid row in SQL. The v1 scan must
+	// stop before reaching it, and the streaming retry must reject it.
 	message.ID, message.Created, message.Text = vault.RandomID(), "2026-01-02T00:00:00.000000000Z", "sentinel"
 	must(t, owner.insert(large.Self.ID, message, [32]byte{}, "", 0))
 	must(t, db.Exec("ALTER TABLE messages RENAME TO stored_messages"))
@@ -249,7 +311,7 @@ func TestBackupSelectionResourceLimit(t *testing.T) {
 		s := Selection{Conversations: []string{small.Self.ID}, Attachments: true}
 		estimate, err := owner.Estimate(s)
 		must(t, err)
-		if estimate.Messages != 1 || estimate.Contacts != 1 || estimate.Bytes >= 1<<20 {
+		if estimate.StreamedText || estimate.Messages != 1 || estimate.Contacts != 1 || estimate.Bytes >= 1<<20 {
 			t.Fatal(estimate)
 		}
 		var out bytes.Buffer
@@ -263,11 +325,11 @@ func TestBackupSelectionResourceLimit(t *testing.T) {
 	})
 	t.Run("oversized selection", func(t *testing.T) {
 		s := Selection{Conversations: []string{large.Self.ID}}
-		if _, err := owner.Estimate(s); !errors.Is(err, errManifestLimit) {
+		if _, _, err := owner.snapshotVersion(t.Context(), s, false, nil, 1); !errors.Is(err, errManifestLimit) {
 			t.Fatalf("estimate error = %v, want %v", err, errManifestLimit)
 		}
 		var out bytes.Buffer
-		if err := owner.Backup(context.Background(), "test password", s, &out, nil); !errors.Is(err, errManifestLimit) || out.Len() != 0 {
+		if err := owner.Backup(t.Context(), "test password", s, &out, nil); err == nil || errors.Is(err, errManifestLimit) || out.Len() != 0 {
 			t.Fatalf("export wrote %d bytes, error = %v", out.Len(), err)
 		}
 	})

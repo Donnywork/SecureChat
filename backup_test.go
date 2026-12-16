@@ -30,6 +30,102 @@ func backupDesktop(t *testing.T, name, destination string) *Desktop {
 	return d
 }
 
+func TestRecoveryMissingFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recovery.pqbackup")
+	d := backupDesktop(t, "Owner", path)
+	peer := backupDesktop(t, "Peer", path).session
+	id := peer.Self.ID
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(d.session.Accept(peer.Bundle))
+	check(d.session.SetText(id, "first"))
+	check(d.session.Post(id))
+	check(d.session.SetText(id, "second"))
+	check(d.session.Attach(id, "note", bytes.NewBufferString("note"), 4))
+	check(d.session.Post(id))
+	check(d.session.SetText(id, "draft"))
+	d.Lock()
+	files := filepath.Join(d.path, "files")
+	check(os.Rename(files, files+".offline"))
+	history := filepath.Join(d.path, "history")
+	before, err := os.ReadFile(history)
+	check(err)
+	portable, err := profileForVault(t.TempDir(), filepath.Join(d.path, "bootstrap"))
+	check(err)
+	if portable.vault == "" {
+		t.Fatal("portable picker lost the vault")
+	}
+	if err := d.Open("", "incorrect password", "", false); err == nil {
+		t.Fatal("recovery skipped authentication")
+	}
+	check(d.Open("", "test password", "", false))
+	check(d.Select(id))
+	view, err := d.State()
+	check(err)
+	if !view.Recovery || len(view.Messages) != 2 || view.Messages[0].Text != "first" || view.Draft.Text != "draft" {
+		t.Fatal("history or draft unavailable in recovery")
+	}
+	if !errors.Is(d.Text(id, "edit"), vault.ErrRecovery) || !errors.Is(d.session.Vault.ChangePassword("test password", "new password"), vault.ErrRecovery) {
+		t.Fatal("allowed changes during recovery")
+	}
+	if err := d.session.Vault.DB.Exec("DELETE FROM drafts"); err == nil {
+		t.Fatal("recovery opened a writable database")
+	}
+	catalog, err := d.BackupCatalog(nil)
+	check(err)
+	if len(catalog.Files) != 0 || len(catalog.MissingEnvelopes) != 1 {
+		t.Fatal("incorrect recovery choices", catalog)
+	}
+	s := chat.Selection{Conversations: []string{id}, Drafts: true, Attachments: true, PickedFiles: []chat.FileChoice{}, OmitEnvelopes: catalog.MissingEnvelopes, Revision: &catalog.Revision}
+	review, err := d.ReviewBackup(s)
+	check(err)
+	if review.Files != 0 || review.Drafts != 1 || len(review.MissingExports) != 1 {
+		t.Fatal("incorrect recovery review", review)
+	}
+	_, err = d.ChooseBackupDestination()
+	check(err)
+	check(d.Backup("test password", s, path))
+	d.Lock()
+	after, err := os.ReadFile(history)
+	check(err)
+	if _, err := os.Lstat(files); !errors.Is(err, os.ErrNotExist) || !bytes.Equal(before, after) {
+		t.Fatal("recovery changed the original vault", err)
+	}
+	archive, err := os.Open(path)
+	check(err)
+	defer archive.Close()
+	dst := filepath.Join(t.TempDir(), "restored")
+	_, err = chat.Restore(t.Context(), dst, "test password", archive, nil)
+	check(err)
+	v, err := vault.Open(dst, "test password")
+	check(err)
+	defer v.Close()
+	restored, err := chat.Load(v)
+	check(err)
+	defer restored.Close()
+	messages, err := restored.Messages(id)
+	check(err)
+	draft, err := restored.Draft(id)
+	check(err)
+	if restored.Self.ID != view.Self.ID || draft.Text != "draft" || len(messages) != 2 || messages[0].Text != "first" || !messages[0].MissingEnvelope || messages[1].Text != "second" || len(messages[1].Files) != 1 || messages[1].Files[0].Blob != "" {
+		t.Fatal("incomplete recovered identity, messages or draft")
+	}
+	check(os.Rename(files+".offline", files))
+	d.portable = true
+	check(d.Open("", "test password", "", false))
+	check(d.Select(id))
+	view, err = d.State()
+	check(err)
+	if view.Recovery || len(view.Messages) != 2 || view.Messages[1].MissingEnvelope {
+		t.Fatal("original vault did not recover after reconnecting storage")
+	}
+	check(d.Text(id, "editable again"))
+}
+
 func TestBackupDestinationConflict(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "backup.pqbackup")
 	first := backupDesktop(t, "First", path)

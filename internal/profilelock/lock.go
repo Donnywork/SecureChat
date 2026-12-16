@@ -31,6 +31,16 @@ func acquire(dir, name string) (*os.File, error) {
 		return nil, err
 	}
 	defer root.Close()
+	return acquireIn(root, name)
+}
+
+// AcquireAttachments coordinates physical attachment directories even when
+// different database directories refer to the same storage.
+func AcquireAttachments(root *os.Root) (*os.File, error) {
+	return acquireIn(root, ".attachments.lock")
+}
+
+func acquireIn(root *os.Root, name string) (*os.File, error) {
 	// An existing lock in a moved vault must not redirect file creation.
 	if info, err := root.Lstat(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err

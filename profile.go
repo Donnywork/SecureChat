@@ -62,8 +62,8 @@ func profileForVault(dataRoot, file string) (launchProfile, error) {
 		return launchProfile{}, errors.New("the vault folder is missing its history database")
 	}
 	files, err := os.Lstat(filepath.Join(dir, "files"))
-	if err != nil || !files.IsDir() {
-		return launchProfile{}, errors.New("the vault folder is missing its attachment directory")
+	if err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && !files.IsDir() {
+		return launchProfile{}, errors.New("the vault requires its own attachment directory, without a link")
 	}
 
 	// Match the physical directory even when a profile is reached through an alias.

@@ -23,16 +23,29 @@ import (
 	"unsafe"
 )
 
-type DB struct{ handle *C.sqlite3 }
+type DB struct {
+	handle   *C.sqlite3
+	readOnly bool
+}
 
 func failure(code C.int) error { return fmt.Errorf("encrypted database error %d", int(code)) }
 
 func Open(path string, key []byte, create bool) (*DB, error) {
+	return open(path, key, create, false)
+}
+
+func OpenReadOnly(path string, key []byte) (*DB, error) {
+	return open(path, key, false, true)
+}
+
+func open(path string, key []byte, create, readOnly bool) (*DB, error) {
 	if len(key) != 32 {
 		return nil, errors.New("invalid database key length")
 	}
 	flags := C.int(C.SQLITE_OPEN_READWRITE | C.SQLITE_OPEN_NOFOLLOW)
-	if create {
+	if readOnly {
+		flags = C.SQLITE_OPEN_READONLY | C.SQLITE_OPEN_NOFOLLOW
+	} else if create {
 		flags |= C.SQLITE_OPEN_CREATE
 	}
 	// macOS TMPDIR starts at /var, a symlink to /private/var. Resolve the
@@ -43,7 +56,7 @@ func Open(path string, key []byte, create bool) (*DB, error) {
 	}
 	name := C.CString(filepath.Join(dir, filepath.Base(path)))
 	defer C.free(unsafe.Pointer(name))
-	d := new(DB)
+	d := &DB{readOnly: readOnly}
 	if rc := C.sqlite3_open_v2(name, &d.handle, flags, nil); rc != C.SQLITE_OK {
 		d.Close()
 		return nil, failure(rc)
@@ -173,7 +186,12 @@ func (d *DB) Scan(sql string, limit int, visit func([][]byte) error, args ...any
 }
 func (d *DB) Exec(sql string, args ...any) error { _, err := d.Query(sql, args...); return err }
 func (d *DB) Transaction(fn func() error) error {
-	if err := d.Exec("BEGIN IMMEDIATE"); err != nil {
+	begin := "BEGIN IMMEDIATE"
+	if d.readOnly {
+		// Backups still need a consistent snapshot in recovery mode.
+		begin = "BEGIN"
+	}
+	if err := d.Exec(begin); err != nil {
 		return err
 	}
 	committed := false

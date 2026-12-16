@@ -170,6 +170,10 @@ function App() {
     void refresh().catch((e) => tell(String(e)));
     const off = [
       Events.On("locked", locked),
+      Events.On("import-blocked", () => {
+        if (!locking.current)
+          tell("Files cannot be imported during read-only recovery.");
+      }),
       Events.On("imports", ({ data: s }) => {
         if (locking.current) return;
         if (s) {
@@ -310,7 +314,7 @@ function App() {
     const postingEdit = dirty.current;
     void run(async (saveError) => {
       if (postingEdit && saveError !== null) throw saveError;
-      await api.Post(v.active);
+      await api.Post(v.active, text, v.draft.files ?? []);
       return () => {
         follow.current = true;
         composerInput.current?.focus();
@@ -343,6 +347,7 @@ function App() {
   const ready = outgoing.filter((m) => !m.exported).length;
   const canPost =
     !busy &&
+    !v?.recovery &&
     !cannotSend &&
     !omitted &&
     (!!text.trim() || !!v?.draft?.files?.length);
@@ -385,6 +390,7 @@ function App() {
         ) : (
           <>
             <Sidebar
+              recovery={v.recovery}
               self={v.self}
               contacts={contacts}
               active={v.active}
@@ -412,6 +418,7 @@ function App() {
                   {current && (
                     <button
                       className="trust-action"
+                      disabled={v.recovery}
                       onClick={() => inspect(current)}
                     >
                       {current.trust === "Verified" ? (
@@ -429,7 +436,9 @@ function App() {
                     ref={exportAction}
                     variant="text"
                     startIcon={<ArrowUpFromLine size={16} />}
-                    disabled={busy || cannotSend || !outgoing.length}
+                    disabled={
+                      busy || v.recovery || cannotSend || !outgoing.length
+                    }
                     onClick={() => {
                       setFailure("");
                       showExport(true);
@@ -440,7 +449,30 @@ function App() {
                   </Button>
                 )}
               </header>
-              {!current ? (
+              {v.recovery && (
+                <Alert
+                  severity="warning"
+                  action={
+                    <Button onClick={() => open("Backup")}>
+                      Back up history
+                    </Button>
+                  }
+                >
+                  Read-only recovery. The attachment folder is missing. You can
+                  read conversations and save a backup without files. To resume
+                  editing, lock the vault, reconnect the original folder and
+                  unlock again.
+                </Alert>
+              )}
+              {!current && v.recovery ? (
+                <div className="empty">
+                  <h1>
+                    {contacts.length
+                      ? "Choose a conversation to read"
+                      : "No conversations"}
+                  </h1>
+                </div>
+              ) : !current ? (
                 <div className="empty">
                   <h1>
                     {contacts.length
@@ -471,7 +503,7 @@ function App() {
               ) : (
                 <>
                   <div className="timeline" ref={timeline} onScroll={remember}>
-                    {msgs.length === 0 && (
+                    {msgs.length === 0 && !v.recovery && (
                       <div className="empty">
                         <h2>Message {current.name}</h2>
                         <p>
@@ -521,7 +553,9 @@ function App() {
                                   <FileText size={17} aria-hidden="true" />
                                   <b>{f.name}</b>
                                   <small>{size(f.size)}</small>
-                                  {f.blob ? (
+                                  {v.recovery && f.blob ? (
+                                    <small>File unavailable</small>
+                                  ) : f.blob ? (
                                     <>
                                       <Button
                                         size="small"
@@ -607,7 +641,7 @@ function App() {
                                   : `${f.name} · Omitted from backup`
                               }
                               title={f.name}
-                              disabled={busy}
+                              disabled={busy || v.recovery}
                               onDelete={() =>
                                 run(() => api.Remove(v.active, i, f.blob))
                               }
@@ -621,7 +655,7 @@ function App() {
                         className="icon-button attach-action"
                         title="Attach files…"
                         aria-label="Attach files…"
-                        disabled={busy}
+                        disabled={busy || v.recovery}
                         onClick={() =>
                           run(async () => {
                             const report = await api.AttachFiles(v.active);
@@ -635,9 +669,13 @@ function App() {
                         rows={1}
                         ref={composerInput}
                         aria-label="Message"
-                        placeholder={`Message ${current.name}…`}
+                        placeholder={
+                          v.recovery
+                            ? "No saved draft"
+                            : `Message ${current.name}…`
+                        }
                         value={text}
-                        readOnly={busy}
+                        readOnly={busy || v.recovery}
                         onChange={(e) => edit(e.target.value)}
                         onKeyDown={(e) => {
                           if (
@@ -688,7 +726,7 @@ function App() {
                         {current.trust.toLowerCase()}.
                       </p>
                     )}
-                    {omitted && (
+                    {omitted && !v.recovery && (
                       <p className="composer-note">
                         Remove the omitted files, then attach originals if
                         needed.
@@ -696,7 +734,13 @@ function App() {
                     )}
                   </div>
                   <div className="composer-hint">
-                    Enter to add <span>·</span> Shift + Enter for a new line
+                    {v.recovery ? (
+                      "Saved draft · Read only"
+                    ) : (
+                      <>
+                        Enter to add <span>·</span> Shift + Enter for a new line
+                      </>
+                    )}
                   </div>
                 </>
               )}

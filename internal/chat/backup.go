@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"unicode/utf8"
 
 	pq "securechat/internal/crypto"
 	"securechat/internal/storage"
@@ -52,6 +53,7 @@ type MissingExport struct {
 	Created string `json:"created"`
 }
 type Summary struct {
+	StreamedText      bool             `json:"streamedText,omitempty"`
 	MissingExports    []MissingExport  `json:"missingExports,omitempty"`
 	ConversationBytes map[string]int64 `json:"conversationBytes,omitempty"`
 	Revision          string           `json:"revision"`
@@ -119,8 +121,18 @@ func (c *Chat) scanBackupRows(table, key, order string, all bool, ids map[string
 }
 
 func (c *Chat) snapshot(ctx context.Context, s Selection, retainRows bool, catalog *BackupCatalog) (backupData, Summary, error) {
-	b := backupData{Version: 1, Identity: c.Bundle, Keys: c.keys}
-	summary := Summary{Name: c.Self.Name, ConversationBytes: map[string]int64{}}
+	b, summary, err := c.snapshotVersion(ctx, s, retainRows, catalog, 1)
+	if catalog == nil && errors.Is(err, errManifestLimit) {
+		// Keep ordinary archives readable by earlier releases. Large histories
+		// move text out of the bounded manifest, never out of the encrypted stream.
+		return c.snapshotVersion(ctx, s, retainRows, nil, 2)
+	}
+	return b, summary, err
+}
+
+func (c *Chat) snapshotVersion(ctx context.Context, s Selection, retainRows bool, catalog *BackupCatalog, version int) (backupData, Summary, error) {
+	b := backupData{Version: version, Identity: c.Bundle, Keys: c.keys}
+	summary := Summary{Name: c.Self.Name, ConversationBytes: map[string]int64{}, StreamedText: version == 2}
 	base, err := json.Marshal(b)
 	if err != nil {
 		return b, summary, err
@@ -217,6 +229,7 @@ func (c *Chat) snapshot(ctx context.Context, s Selection, retainRows bool, catal
 		return complete, nil
 	}
 	omittedEnvelope := map[string]bool{}
+	var textBytes int64
 	err = c.scanBackupRows("messages", "contact", "contact,created,sender,id", s.All, selected, func(r [][]byte) error {
 		var m Message
 		if err := decode(r[5], &m); err != nil {
@@ -226,6 +239,15 @@ func (c *Chat) snapshot(ctx context.Context, s Selection, retainRows bool, catal
 			return errors.New("a selected conversation contains a message timestamp that cannot be restored")
 		}
 		peer := string(r[2])
+		if version == 2 {
+			if len(m.Text) > 1<<20 {
+				return errRecord
+			}
+			span := entrySpan(int64(len(m.Text)))
+			textBytes += span
+			summary.ConversationBytes[peer] += span
+			m.Text = ""
+		}
 		complete, err := include(m.Files, peer, false)
 		if err != nil {
 			return err
@@ -317,7 +339,7 @@ func (c *Chat) snapshot(ctx context.Context, s Selection, retainRows bool, catal
 			return b, summary, err
 		}
 	}
-	archiveBytes := entrySpan(metadataBytes) + 1024
+	archiveBytes := entrySpan(metadataBytes) + textBytes + 1024
 	for id, file := range files {
 		peer := file.contact
 		n, err := c.Vault.BlobSize(id)
@@ -383,7 +405,7 @@ func (c *Chat) Estimate(s Selection) (Summary, error) {
 
 func (c *Chat) BackupCatalog(conversations []string) (BackupCatalog, error) {
 	catalog := BackupCatalog{UnknownSizes: map[string]bool{}}
-	summary, err := c.preview(Selection{All: conversations == nil, Conversations: conversations, Attachments: true, Drafts: true}, &catalog)
+	summary, err := c.preview(Selection{All: conversations == nil, Conversations: conversations, Attachments: !c.Vault.Recovery(), Drafts: true}, &catalog)
 	catalog.Revision = summary.Revision
 	catalog.ConversationBytes = summary.ConversationBytes
 	return catalog, err
@@ -466,6 +488,9 @@ func (c *Chat) Backup(ctx context.Context, password string, s Selection, out io.
 			return err
 		}
 		defer clear(meta)
+		if len(meta) > maxManifest {
+			return errManifestLimit
+		}
 		if err = writeHeader("backup.json", int64(len(meta))); err != nil {
 			return err
 		}
@@ -491,6 +516,29 @@ func (c *Chat) Backup(ctx context.Context, password string, s Selection, out io.
 					return errors.Join(ErrBackupChanged, err)
 				}
 				return err
+			}
+		}
+		if b.Version == 2 {
+			// The same transaction still owns this snapshot. Fetch each text
+			// by its primary key, leaving the selected attachment metadata intact.
+			for i, row := range b.Messages {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				rows, err := c.Vault.DB.Query("SELECT body FROM messages WHERE sender=? AND id=?", string(row[0]), string(row[1]))
+				if err != nil {
+					return err
+				}
+				var m Message
+				if len(rows) != 1 || decode(rows[0][0], &m) != nil || len(m.Text) > 1<<20 {
+					return errRecord
+				}
+				if err := writeHeader("text/"+strconv.Itoa(i), int64(len(m.Text))); err != nil {
+					return err
+				}
+				if _, err := io.WriteString(t, m.Text); err != nil {
+					return err
+				}
 			}
 		}
 		if err = t.Close(); err != nil {
@@ -543,7 +591,7 @@ func Restore(ctx context.Context, path, password string, in io.Reader, progress 
 	}
 	defer clear(b.Keys.KEMKey)
 	defer clear(b.Keys.SignKey)
-	if b.Version != 1 {
+	if b.Version != 1 && b.Version != 2 {
 		return summary, errors.New("unsupported backup version")
 	}
 	i, self, err := inspectIdentity(b.Identity, true)
@@ -575,19 +623,36 @@ func Restore(ctx context.Context, path, password string, in io.Reader, progress 
 				return errors.New("incomplete backup attachment")
 			}
 		}
-		if _, err = t.Next(); err != io.EOF || stream.n != offset+1024 {
-			return errors.New("unexpected backup entry")
-		}
-		var tail [1]byte
-		if n, err := io.ReadFull(r, tail[:]); n != 0 || err != io.EOF {
-			return errors.New("backup stream did not authenticate through EOF")
-		}
-		return v.DB.Transaction(func() error { return restoreRows(v, b) })
+		return v.DB.Transaction(func() error {
+			if err := restoreRows(ctx, v, b, func(i int) ([]byte, error) {
+				h, err := t.Next()
+				if err != nil || stream.n != offset+512 || h.Format != tar.FormatUSTAR || h.Name != "text/"+strconv.Itoa(i) || h.Typeflag != tar.TypeReg || h.Size < 0 || h.Size > 1<<20 {
+					return nil, errors.New("missing or invalid backup message text")
+				}
+				offset += entrySpan(h.Size)
+				text := make([]byte, h.Size)
+				if _, err := io.ReadFull(t, text); err != nil || !utf8.Valid(text) {
+					return nil, errors.New("invalid backup message text")
+				}
+				return text, nil
+			}); err != nil {
+				return err
+			}
+			if _, err := t.Next(); err != io.EOF || stream.n != offset+1024 {
+				return errors.New("unexpected backup entry")
+			}
+			var tail [1]byte
+			if n, err := io.ReadFull(r, tail[:]); n != 0 || err != io.EOF {
+				return errors.New("backup stream did not authenticate through EOF")
+			}
+			return ctx.Err()
+		})
 	})
 	if err != nil {
 		return Summary{}, err
 	}
 	v.Close()
+	summary.StreamedText = b.Version == 2
 	summary.Name = self.Name
 	summary.Contacts = len(b.Contacts)
 	summary.Messages = len(b.Messages)
@@ -601,15 +666,43 @@ func Restore(ctx context.Context, path, password string, in io.Reader, progress 
 	summary.Bytes = vault.HeaderSize + vault.StreamSize(stream.n)
 	return summary, nil
 }
-func restoreRows(v *vault.Vault, b backupData) error {
+func restoreRows(ctx context.Context, v *vault.Vault, b backupData, readText func(int) ([]byte, error)) error {
 	// Preserve original SQLite storage classes, especially TEXT primary keys.
 	for _, table := range []struct {
 		rows       [][][]byte
 		sql, types string
-	}{{b.Contacts, "INSERT INTO contacts VALUES (?,?,?,?,?,?)", "tttttb"}, {b.History, "INSERT INTO history VALUES (?,?,?,?)", "tttb"}, {b.Messages, "INSERT INTO messages VALUES (?,?,?,?,?,?,?,?)", "ttttbbti"}, {b.Drafts, "INSERT INTO drafts VALUES (?,?)", "tb"}, {b.Settings, "INSERT INTO settings VALUES (?,?)", "tt"}} {
-		for _, row := range table.rows {
+		streamText bool
+	}{
+		{b.Contacts, "INSERT INTO contacts VALUES (?,?,?,?,?,?)", "tttttb", false},
+		{b.History, "INSERT INTO history VALUES (?,?,?,?)", "tttb", false},
+		{b.Messages, "INSERT INTO messages VALUES (?,?,?,?,?,?,?,?)", "ttttbbti", b.Version == 2},
+		{b.Drafts, "INSERT INTO drafts VALUES (?,?)", "tb", false},
+		{b.Settings, "INSERT INTO settings VALUES (?,?)", "tt", false},
+	} {
+		for index, row := range table.rows {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if len(row) != len(table.types) {
 				return errors.New("inconsistent backup record")
+			}
+			if table.streamText {
+				var m Message
+				if decode(row[5], &m) != nil || m.Text != "" {
+					return errRecord
+				}
+				text, err := readText(index)
+				if err != nil {
+					return err
+				}
+				m.Text = string(text)
+				clear(text)
+				// Keep the large body local to this insert, not in the manifest.
+				row = slices.Clone(row)
+				row[5], err = json.Marshal(m)
+				if err != nil {
+					return err
+				}
 			}
 			args := make([]any, len(row))
 			for i, typ := range table.types {

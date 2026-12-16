@@ -137,6 +137,15 @@ func init() {
 		}
 		smokeReady = func(win *application.WebviewWindow) {
 			runtime := application.Get()
+			runtime.Event.OnMultiple("smoke-drop", func(*application.CustomEvent) {
+				d.importPaths([]string{thumbPath})
+			}, 2)
+			runtime.Event.OnMultiple("smoke-disconnect", func(*application.CustomEvent) {
+				if err := os.Rename(filepath.Join(d.path, "files"), filepath.Join(root, "offline")); err != nil {
+					panic(err)
+				}
+				runtime.Event.Emit("smoke-offline")
+			}, 1)
 			runtime.Event.OnMultiple("smoke-release-picker", func(*application.CustomEvent) {
 				close(releasePicker)
 			}, 1)
@@ -149,7 +158,7 @@ func init() {
 				data := event.Data
 				passed := data == "ok"
 				if passed {
-					err := d.with(func(c *chat.Chat) error {
+					err := d.read(func(c *chat.Chat) error {
 						entries, err := os.ReadDir(chosen)
 						if err != nil || len(entries) != 1 {
 							return fmt.Errorf("expected one identity file in the exchange folder")

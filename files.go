@@ -190,7 +190,7 @@ func (d *Desktop) CopyIdentity() error {
 		return nil
 	})
 }
-func (d *Desktop) Post(contact string) error {
+func (d *Desktop) Post(contact, text string, files []chat.Attachment) error {
 	return d.with(func(c *chat.Chat) error {
 		if d.active != contact {
 			return errors.New("select the intended conversation first")
@@ -198,7 +198,7 @@ func (d *Desktop) Post(contact string) error {
 		if d.imports[importTarget{c, contact}] > 0 {
 			return errors.New("wait for the file import to finish, then review the attachments and try again")
 		}
-		return c.Post(contact)
+		return c.PostReviewed(contact, chat.Draft{Text: text, Files: files})
 	})
 }
 
@@ -317,6 +317,10 @@ func (d *Desktop) importAndReport(target importTarget, paths []string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.session == target.session {
+		if d.session.Vault.Recovery() {
+			d.emit("import-blocked")
+			return
+		}
 		d.emit("imports", strings.Join(results, "\n"))
 	}
 }
@@ -555,7 +559,7 @@ func (d *Desktop) Decide(id string, accept bool) error {
 				}
 				p.bytes -= int64(b.Len())
 			}
-			os.Remove(filepath.Join(c.Vault.Dir, "files", blob))
+			_ = c.Vault.RemoveBlob(blob)
 		}
 		if len(retry) > 0 {
 			p.blobs = retry

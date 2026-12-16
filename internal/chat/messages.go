@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"time"
 
 	pq "securechat/internal/crypto"
@@ -143,6 +144,16 @@ func (c *Chat) insert(contact string, m Message, sum [32]byte, env string, fresh
 // Post places the encrypted message in the conversation and clears its composer
 // in the same transaction. Publishing an exchange file is a later action.
 func (c *Chat) Post(id string) error {
+	return c.post(id, nil)
+}
+
+// PostReviewed compares the exact composer contents, including file order
+// and opaque blob IDs. A finished drop can still be waiting for a UI refresh.
+func (c *Chat) PostReviewed(id string, shown Draft) error {
+	return c.post(id, &shown)
+}
+
+func (c *Chat) post(id string, shown *Draft) error {
 	contact, bundle, err := c.contact(id)
 	if err != nil {
 		return err
@@ -160,6 +171,9 @@ func (c *Chat) Post(id string) error {
 	d, err := c.Draft(id)
 	if err != nil {
 		return err
+	}
+	if shown != nil && (d.Text != shown.Text || !slices.Equal(d.Files, shown.Files)) {
+		return errors.New("draft changed. Review the text and attachments before adding it to the chat")
 	}
 	if d.Prepared != "" { // A previous release already added this message to the timeline.
 		return c.Vault.DB.Exec("DELETE FROM drafts WHERE contact=?", id)

@@ -49,6 +49,7 @@ export function SidebarToggle({
 }
 
 export function Sidebar({
+  recovery,
   self,
   contacts,
   active,
@@ -60,6 +61,7 @@ export function Sidebar({
   toggle,
   toggleRef,
 }: {
+  recovery?: boolean;
   self: Contact;
   contacts: Contact[];
   active: string;
@@ -122,11 +124,11 @@ export function Sidebar({
         </div>
       )}
       <div className="rail-actions">
-        <button onClick={() => open("Contacts")}>
+        <button disabled={recovery} onClick={() => open("Contacts")}>
           <SquarePen />
           New chat
         </button>
-        <button onClick={() => open("Import")}>
+        <button disabled={recovery} onClick={() => open("Import")}>
           <Import />
           Import
         </button>
@@ -174,6 +176,7 @@ export function Sidebar({
         {profileActions.map(([name, Icon]) => (
           <MenuItem
             key={name}
+            disabled={recovery && name !== "Backup"}
             onClick={() => {
               setAnchor(null);
               open(name);
