@@ -24,6 +24,14 @@ If the vault changes after review, choose **Review selection** again. The app ke
 
 The `.pqbackup` contains your private identity keys. A fresh random key protects the contents with streaming AES-256-GCM and HKDF-SHA-256. Argon2id derives the key that wraps it from the master password used at export (64 MiB, three passes, parallelism four). Store it somewhere you can access if the device is lost. A selected conversation includes the contact keys it needs. Attachments excluded from a backup appear as **Omitted from backup** after restore. Omitting any attachment from an outgoing message also omits its complete encrypted message envelope.
 
+If the backup metadata would exceed 64 MiB, Secure Chat stores message text separately inside the same encrypted archive. **Review selection** identifies these format 2 backups. Use this release or a newer one to restore them. Smaller backups keep format 1. The 64 MiB limit still applies to the remaining metadata, including drafts.
+
+## Recover history without the attachment folder
+
+If `files/` is missing but `bootstrap` and `history` are intact, unlock with your usual password. Secure Chat opens the vault in **read-only recovery**. Choose **Back up history** to save a separate encrypted copy. It can include your identity, contacts, messages, drafts and settings. File names and sizes remain visible, but the copy lacks attachment contents and outgoing export files. Keep any complete backup.
+
+Lock the vault before reconnecting the original folder, then unlock again. Use a separate physical `files/` directory for each vault. A link to another folder or an attachment directory already in use prevents unlock.
+
 ## Restore into a fresh profile
 
 1. Choose **Restore a backup** from **Backup** or the lock screen. Enter an unused profile name, such as `bob-restore`, and click **Continue to restore**. A new window opens. On first launch, choose **Restore a backup** to restore directly into the empty profile.

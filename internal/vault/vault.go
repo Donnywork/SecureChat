@@ -1,10 +1,12 @@
 package vault
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,11 +18,14 @@ import (
 
 // All operations on a vault run under the owning service's session lock.
 type Vault struct {
-	Dir     string
-	DB      *storage.DB
-	master  []byte
-	lock    *os.File
-	damaged map[string]os.FileInfo // Authentication failures observed in this session.
+	Dir       string
+	DB        *storage.DB
+	master    []byte
+	lock      *os.File
+	files     *os.Root
+	filesLock *os.File
+	recovery  bool
+	damaged   map[string]os.FileInfo // Authentication failures observed in this session.
 }
 
 func RandomID() string {
@@ -119,16 +124,112 @@ func openLocked(path string, open func(*Vault) error) (*Vault, error) {
 	return v, nil
 }
 func (v *Vault) openMaster(master []byte, create bool) error {
+	if err := v.openFiles(!create); err != nil {
+		return err
+	}
 	key := derived(master, "database")
 	defer clear(key)
-	db, err := storage.Open(filepath.Join(v.Dir, "history"), key, create)
+	path := filepath.Join(v.Dir, "history")
+	var err error
+	if v.recovery {
+		v.DB, err = storage.OpenReadOnly(path, key)
+	} else {
+		v.DB, err = storage.Open(path, key, create)
+	}
 	if err != nil {
 		return err
 	}
-	v.DB = db
 	v.master = append([]byte(nil), master...)
 	return nil
 }
+
+func (v *Vault) Recovery() bool { return v.recovery }
+
+var ErrRecovery = errors.New("the attachment folder is missing, this vault is open for read-only recovery")
+
+func (v *Vault) openFiles(allowRecovery bool) error {
+	dir := filepath.Join(v.Dir, "files")
+	info, err := os.Lstat(dir)
+	// Never recreate a missing folder. The original storage may be offline.
+	// A link (including a dangling one), permission error or busy lock is fatal.
+	if allowRecovery && errors.Is(err, os.ErrNotExist) {
+		v.recovery = true
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("the vault requires its own attachment directory, without a link")
+	}
+	v.files, err = os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	current, err := v.files.Stat(".")
+	if err != nil || !os.SameFile(info, current) {
+		return errors.New("attachment directory changed while opening the vault")
+	}
+	v.filesLock, err = profilelock.AcquireAttachments(v.files)
+	return err
+}
+
+// Reclaim only authenticated blobs from this vault. Never delete a file on
+// the strength of its name alone, including unrecognized partial files.
+func (v *Vault) CollectUnusedFiles(keep map[string]bool) error {
+	if v.recovery {
+		return nil
+	}
+	entries, err := fs.ReadDir(v.files.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		id := entry.Name()
+		if keep[id] || !ValidID(id) || !entry.Type().IsRegular() {
+			continue
+		}
+		if err := v.RemoveBlob(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (v *Vault) RemoveBlob(id string) error {
+	if v.recovery {
+		return ErrRecovery
+	}
+	if !ValidID(id) {
+		return errors.New("invalid attachment identifier")
+	}
+	opened, err := v.readBlob(id, io.Discard)
+	if err != nil {
+		// Unrecognized or damaged files may belong to another vault.
+		return nil
+	}
+	return v.removeUnchangedBlob(id, opened)
+}
+
+func (v *Vault) removeUnchangedBlob(id string, opened os.FileInfo) error {
+	// A sync or restore may have replaced the file during authentication.
+	current, err := v.files.Lstat(id)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !current.Mode().IsRegular() || !sameBlob(current, opened) {
+		return nil
+	}
+	return v.files.Remove(id)
+}
+
+func sameBlob(a, b os.FileInfo) bool {
+	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
 func (v *Vault) Close() {
 	if v.DB != nil {
 		v.DB.Close()
@@ -137,12 +238,23 @@ func (v *Vault) Close() {
 	clear(v.master)
 	v.master = nil
 	v.damaged = nil
+	if v.filesLock != nil {
+		v.filesLock.Close()
+		v.filesLock = nil
+	}
+	if v.files != nil {
+		v.files.Close()
+		v.files = nil
+	}
 	if v.lock != nil {
 		v.lock.Close()
 		v.lock = nil
 	}
 }
 func (v *Vault) ChangePassword(old, next string) error {
+	if v.recovery {
+		return ErrRecovery
+	}
 	if err := v.CheckPassword(old); err != nil {
 		return err
 	}
@@ -191,7 +303,7 @@ func (v *Vault) BlobSize(id string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if bad := v.damaged[id]; bad != nil && os.SameFile(info, bad) && info.Size() == bad.Size() && info.ModTime().Equal(bad.ModTime()) {
+	if bad := v.damaged[id]; bad != nil && sameBlob(info, bad) {
 		return 0, ErrDamagedBlob
 	}
 	return plainSize(info.Size())
@@ -229,6 +341,9 @@ func (v *Vault) PutBlob(src io.Reader) (string, int64, error) {
 }
 
 func (v *Vault) RestoreBlob(id string, src io.Reader) (int64, error) {
+	if v.recovery {
+		return 0, ErrRecovery
+	}
 	if !ValidID(id) {
 		return 0, errors.New("invalid attachment identifier")
 	}
@@ -236,8 +351,20 @@ func (v *Vault) RestoreBlob(id string, src io.Reader) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	dir := filepath.Join(v.Dir, "files")
+	current, err := os.Lstat(dir)
+	opened, statErr := v.files.Stat(".")
+	if err != nil || statErr != nil || !current.IsDir() || !os.SameFile(current, opened) {
+		return 0, errors.New("attachment directory changed, reopen the vault")
+	}
+	existing, err := v.files.Lstat(id)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	}
+	// Pin creation and cleanup to the same folder throughout a long write.
+	// SaveSelected rechecks the destination before publishing the file.
 	var n int64
-	err = Atomic(filepath.Join(v.Dir, "files", id), func(w io.Writer) error {
+	err = SaveSelected(context.Background(), filepath.Join(dir, id), opened, existing, func(w io.Writer) error {
 		ew, err := a.NewEncryptingWriter(w, []byte(id))
 		if err != nil {
 			return err
@@ -267,7 +394,10 @@ func (v *Vault) blobInfo(id string) (os.FileInfo, error) {
 	if !ValidID(id) {
 		return nil, errors.New("invalid attachment identifier")
 	}
-	info, err := os.Lstat(filepath.Join(v.Dir, "files", id))
+	if v.recovery {
+		return nil, os.ErrNotExist
+	}
+	info, err := v.files.Lstat(id)
 	if err != nil {
 		return nil, err
 	}
@@ -293,22 +423,34 @@ func (r *observedReader) Read(p []byte) (int, error) {
 }
 
 func (v *Vault) ReadBlob(id string, w io.Writer) error {
+	_, err := v.readBlob(id, w)
+	return err
+}
+
+func (v *Vault) readBlob(id string, w io.Writer) (os.FileInfo, error) {
 	info, err := v.blobInfo(id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := plainSize(info.Size()); err != nil {
-		return err
+		return nil, err
 	}
 	a, err := v.blobCipher()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	f, err := os.Open(filepath.Join(v.Dir, "files", id))
+	f, err := v.files.Open(id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !sameBlob(info, opened) {
+		return nil, errors.New("attachment changed while opening it")
+	}
 	source := &observedReader{Reader: f}
 	r, err := a.NewDecryptingReader(source, []byte(id))
 	if err == nil {
@@ -316,20 +458,20 @@ func (v *Vault) ReadBlob(id string, w io.Writer) error {
 		_, err = io.Copy(w, plain)
 		if err == nil {
 			delete(v.damaged, id)
-			return nil
+			return opened, nil
 		}
 		if plain.err == nil {
-			return err
+			return nil, err
 		}
 	}
 	if source.err != nil {
-		return source.err
+		return nil, source.err
 	}
 	if v.damaged == nil {
 		v.damaged = make(map[string]os.FileInfo)
 	}
-	v.damaged[id] = info
-	return ErrDamagedBlob
+	v.damaged[id] = opened
+	return nil, ErrDamagedBlob
 }
 func ValidID(s string) bool {
 	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' || s[14] != '4' || !strings.ContainsRune("89ab", rune(s[19])) {

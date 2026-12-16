@@ -367,7 +367,11 @@ func TestExportChecksChosenFile(t *testing.T) {
 	if err := d.session.Attach(id, "document", bytes.NewBufferString("doc"), 3); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Post(id); err != nil {
+	view, err := d.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Post(id, view.Draft.Text, view.Draft.Files); err != nil {
 		t.Fatal(err)
 	}
 	list, err := d.session.Messages(id)
@@ -432,14 +436,29 @@ func TestPostWaitsForAllDropsOnDraft(t *testing.T) {
 	}
 	attach("first")
 	first()
-	if err := d.Post(id); err == nil {
+	if err := d.Post(id, "whole batch", nil); err == nil {
 		t.Fatal("posted before both drops finished")
 	}
 	attach("second")
 	second()
+	if err := d.Post(id, "whole batch", nil); err == nil {
+		t.Fatal("posted files before the composer refreshed")
+	}
+	view, err := d.State()
+	if err != nil || len(view.Draft.Files) != 2 || len(view.Messages) != 0 {
+		t.Fatal("stale post changed the draft or timeline", err)
+	}
+	reordered := slices.Clone(view.Draft.Files)
+	slices.Reverse(reordered)
+	if err := d.Post(id, view.Draft.Text, reordered); err == nil {
+		t.Fatal("posted a different file order")
+	}
+	if err := d.Post(id, "old text", view.Draft.Files); err == nil {
+		t.Fatal("posted text not shown in the composer")
+	}
 	other := d.beginImport(importTarget{session: peer, contact: id})
 	defer other()
-	if err := d.Post(id); err != nil {
+	if err := d.Post(id, view.Draft.Text, view.Draft.Files); err != nil {
 		t.Fatal(err)
 	}
 	messages, err := d.session.Messages(id)

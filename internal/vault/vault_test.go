@@ -14,6 +14,62 @@ import (
 	"securechat/internal/profilelock"
 )
 
+func TestCleanupRequiresOwnership(t *testing.T) {
+	v, err := Create(filepath.Join(t.TempDir(), "vault"), "test password", func(*Vault) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if lock, err := profilelock.AcquireAttachments(v.files); !errors.Is(err, profilelock.ErrInUse) {
+		if lock != nil {
+			lock.Close()
+		}
+		t.Fatal("a second vault could lock the same files", err)
+	}
+	unused, _, err := v.PutBlob(bytes.NewBufferString("unused"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := RandomID()
+	if err := v.files.WriteFile(unknown, make([]byte, 128), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.CollectUnusedFiles(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.files.Stat(unknown); err != nil {
+		t.Fatal("deleted an unauthenticated file", err)
+	}
+	if _, err := v.files.Stat(unused); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("failed to collect an unused blob", err)
+	}
+	// Replace a successfully authenticated file with one of the same size
+	// and timestamp before the final cleanup step.
+	id, _, err := v.PutBlob(bytes.NewBufferString("original"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := v.readBlob(id, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.files.Rename(id, "original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.files.WriteFile(id, make([]byte, opened.Size()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.files.Chtimes(id, opened.ModTime(), opened.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.removeUnchangedBlob(id, opened); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.files.Stat(id); err != nil {
+		t.Fatal("removed a replacement that was never authenticated", err)
+	}
+}
+
 func TestLifecycle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "vault")
 	_, err := Create(path, "pass", func(v *Vault) error { return errors.New("interrupted") })

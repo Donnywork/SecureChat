@@ -60,6 +60,7 @@ type approval struct {
 	bytes     int64
 }
 type View struct {
+	Recovery       bool           `json:"recovery,omitempty"`
 	Phase          string         `json:"phase"`
 	Self           chat.Contact   `json:"self"`
 	Contacts       []chat.Contact `json:"contacts"`
@@ -124,6 +125,14 @@ func (d *Desktop) Lock() {
 }
 func (d *Desktop) Activity() { d.mu.Lock(); defer d.mu.Unlock(); d.last = time.Now() }
 func (d *Desktop) with(fn func(*chat.Chat) error) error {
+	return d.read(func(c *chat.Chat) error {
+		if c.Vault.Recovery() {
+			return vault.ErrRecovery
+		}
+		return fn(c)
+	})
+}
+func (d *Desktop) read(fn func(*chat.Chat) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.session == nil {
@@ -194,6 +203,7 @@ func (d *Desktop) State() (View, error) {
 	}
 	c := d.session
 	v.Phase = "open"
+	v.Recovery = c.Vault.Recovery()
 	var err error
 	v.BackupRevision, err = c.Vault.DB.Revision()
 	if err != nil {
@@ -227,11 +237,14 @@ func (d *Desktop) State() (View, error) {
 	return v, err
 }
 func (d *Desktop) Select(id string) error {
-	return d.with(func(c *chat.Chat) error {
+	return d.read(func(c *chat.Chat) error {
 		if !vault.ValidID(id) {
 			return errors.New("invalid conversation")
 		}
 		d.active = id
+		if c.Vault.Recovery() {
+			return nil
+		}
 		return c.Vault.DB.Exec("UPDATE messages SET fresh=0 WHERE contact=?", id)
 	})
 }
@@ -302,7 +315,7 @@ func (d *Desktop) progress() func(int64) {
 }
 func (d *Desktop) BackupCatalog(conversations []string) (chat.BackupCatalog, error) {
 	var catalog chat.BackupCatalog
-	err := d.with(func(c *chat.Chat) error {
+	err := d.read(func(c *chat.Chat) error {
 		var err error
 		catalog, err = c.BackupCatalog(conversations)
 		if err != nil {
@@ -322,7 +335,7 @@ func (d *Desktop) BackupCatalog(conversations []string) (chat.BackupCatalog, err
 // Estimate updates the live size preview without authorizing a save.
 func (d *Desktop) Estimate(s chat.Selection) (chat.Summary, error) {
 	var out chat.Summary
-	err := d.with(func(c *chat.Chat) error {
+	err := d.read(func(c *chat.Chat) error {
 		var err error
 		out, err = c.Estimate(s)
 		return err
@@ -332,7 +345,7 @@ func (d *Desktop) Estimate(s chat.Selection) (chat.Summary, error) {
 
 func (d *Desktop) ReviewBackup(s chat.Selection) (chat.Summary, error) {
 	var out chat.Summary
-	err := d.with(func(c *chat.Chat) error {
+	err := d.read(func(c *chat.Chat) error {
 		d.review = nil
 		var err error
 		out, err = c.Estimate(s)
@@ -352,7 +365,7 @@ func (d *Desktop) ReviewBackup(s chat.Selection) (chat.Summary, error) {
 }
 func (d *Desktop) ChooseBackupDestination() (string, error) {
 	var destination string
-	err := d.with(func(_ *chat.Chat) error {
+	err := d.read(func(_ *chat.Chat) error {
 		target, err := d.chooseSave("Choose backup save location", "backup-"+time.Now().Format("2006-01-02")+".pqbackup")
 		if err != nil {
 			return err
@@ -365,7 +378,7 @@ func (d *Desktop) ChooseBackupDestination() (string, error) {
 }
 
 func (d *Desktop) Backup(password string, s chat.Selection, destination string) error {
-	return d.with(func(c *chat.Chat) error {
+	return d.read(func(c *chat.Chat) error {
 		if destination == "" || destination != d.backupTarget.path {
 			return errors.New("choose a backup save location first")
 		}

@@ -166,13 +166,22 @@ export function Backup({
       settings,
       all: false,
       conversations: peers,
-      attachments: true,
+      attachments: !v.recovery,
       pickedFiles: picked.map(({ contact, blob }) => ({ contact, blob })),
       omitEnvelopes: (catalog?.missingEnvelopes ?? []).filter((f) =>
         chosenPeers.has(f.contact),
       ),
     }),
-    [catalog, contacts, drafts, settings, peers, picked, chosenPeers],
+    [
+      catalog,
+      contacts,
+      drafts,
+      settings,
+      peers,
+      picked,
+      chosenPeers,
+      v.recovery,
+    ],
   );
   useEffect(() => {
     if (!catalog) return;
@@ -239,6 +248,13 @@ export function Backup({
   }
   return (
     <section className="backup-panel">
+      {v.recovery && (
+        <Alert severity="warning">
+          Recovery backup. This copy keeps file names and sizes, but cannot
+          include attachment contents or outgoing export files. Save it
+          separately from any complete backup.
+        </Alert>
+      )}
       <div className="backup-total">
         <div>
           <strong>Estimated backup size</strong>
@@ -428,6 +444,12 @@ export function Backup({
       ) : (
         <div className="backup-review">
           <h3>Review selection</h3>
+          {reviewing.streamedText && (
+            <Alert severity="info">
+              This large backup uses format 2. Restore it with this version of
+              Secure Chat or a newer version.
+            </Alert>
+          )}
           {!!reviewing.missingExports?.length && (
             <Alert severity="warning">
               These outgoing messages have missing or damaged encrypted export

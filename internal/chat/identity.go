@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -160,6 +158,9 @@ func Load(v *vault.Vault) (*Chat, error) {
 		return nil, err
 	}
 	c := &Chat{v, self, bundle, keys}
+	if v.Recovery() {
+		return c, nil
+	}
 	if err := c.collectUnusedFiles(); err != nil {
 		clear(keys.SignKey)
 		clear(keys.KEMKey)
@@ -179,19 +180,7 @@ func (c *Chat) collectUnusedFiles() error {
 	for _, row := range rows {
 		keep[string(row[0])] = true
 	}
-	folder := filepath.Join(c.Vault.Dir, "files")
-	entries, err := os.ReadDir(folder)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if entry.Type().IsRegular() && !keep[entry.Name()] && (vault.ValidID(entry.Name()) || strings.HasPrefix(entry.Name(), ".pending-")) {
-			if err := os.Remove(filepath.Join(folder, entry.Name())); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return c.Vault.CollectUnusedFiles(keep)
 }
 func (c *Chat) Close() { clear(c.keys.SignKey); clear(c.keys.KEMKey); c.Vault.Close(); *c = Chat{} }
 func (c *Chat) Contacts() ([]Contact, error) {

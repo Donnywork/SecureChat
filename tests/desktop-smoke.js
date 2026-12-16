@@ -121,6 +121,20 @@ async function desktopSmoke(identity, canChangeAppearance) {
     await api.Text(approval.candidate.id, "saved short draft");
     refresh();
     await until(() => editor()?.value === "saved short draft", "saved draft");
+    // Click while the import notification is being delivered, before React
+    // has rendered the new attachment. The original draft must survive.
+    const offDrop = Events.On("imports", ({data}) => {
+      if (!String(data).includes("diagram.png")) return;
+      offDrop();
+      if (!has("diagram.png")) button("Add to chat").click();
+    });
+    Events.Emit("smoke-drop");
+    await until(() => has("draft changed") && has("diagram.png") && !document.querySelector(".operation-status"), "stale composer rejection");
+    const afterDrop = await api.State();
+    if (afterDrop.messages.length || afterDrop.draft.text !== "saved short draft" || afterDrop.draft.files.length !== 1) throw Error("Stale post changed the timeline or draft");
+    await api.Remove(approval.candidate.id, 0, afterDrop.draft.files[0].blob);
+    refresh();
+    await until(() => !document.querySelector(".composer .MuiChip-root"), "removed test drop");
     const expandedWidth = document.querySelector("main.conversation").clientWidth;
     button("Collapse sidebar").click();
     await until(() => button("Expand sidebar") && !document.querySelector("aside").getClientRects().length, "collapsed sidebar");
@@ -286,7 +300,20 @@ async function desktopSmoke(identity, canChangeAppearance) {
     button("Open another vault…").click();
     await opened;
     if ((await api.State()).phase !== "locked") throw Error("Opening another vault unlocked the original");
+    const offline = new Promise(resolve => Events.On("smoke-offline", resolve));
+    Events.Emit("smoke-disconnect");
+    await offline;
     await api.Open("", "smoke password", "", false);
+    await api.Select(approval.candidate.id);
+    refresh();
+    await until(() => has("Read-only recovery") && has("first message") && button("Back up history"), "recovery history");
+    if (!editor()?.readOnly || !button("Add to chat").disabled || !button("Attach files…").disabled || !has("File unavailable")) throw Error("Recovery exposed editing or unavailable attachments");
+    Events.Emit("smoke-drop");
+    await until(() => has("Files cannot be imported during read-only recovery"), "rejected recovery drop");
+    button("Back up history").click();
+    await until(() => has("Recovery backup") && button("Review selection")?.matches(":enabled"), "recovery backup");
+    button("Review selection").click();
+    await until(() => has("Keep the messages without their export files") && has("0 attachments"), "recovery omissions");
     Events.Emit("smoke-result", "ok");
   } catch (err) {
     Events.Emit("smoke-result", String(err));

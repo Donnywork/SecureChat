@@ -34,6 +34,7 @@ export interface Message {
   files: Attachment[] | null;
 }
 export interface View {
+  recovery?: boolean;
   startRestore?: boolean;
   phase: "new" | "locked" | "open";
   self: Contact;
@@ -72,6 +73,7 @@ export interface BackupCatalog {
   unknownSizes?: Record<string, boolean>;
 }
 export interface Summary {
+  streamedText?: boolean;
   missingExports?: { contact: string; created: string }[];
   attachments: number;
   revision: string;
@@ -114,7 +116,7 @@ interface API {
   ChooseIdentityFolder(): Promise<string>;
   ExportIdentity(location: "exports" | "downloads" | "chosen"): Promise<string>;
   AttachFiles(contact: string): Promise<string>;
-  Post(contact: string): Promise<void>;
+  Post(contact: string, text: string, files: Attachment[]): Promise<void>;
   ExportSelection(contact: string, ids: string[]): Promise<string>;
   Pick(): Promise<void>;
   Paste(text: string): Promise<string>;
