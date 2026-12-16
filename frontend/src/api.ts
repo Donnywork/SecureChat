@@ -45,7 +45,7 @@ export interface View {
   theme: "system" | "light" | "dark";
   approvals: { token: string; candidate: Contact }[] | null;
   backupReviewed: boolean;
-  backupRevision: number;
+  backupRevision: string;
   restoreWarning?: string;
 }
 type FileChoice = { contact: string; blob: string };
@@ -56,7 +56,7 @@ export interface Selection {
   attachments: boolean;
   pickedFiles: FileChoice[];
   omitEnvelopes: FileChoice[];
-  revision?: number;
+  revision?: string;
   drafts: boolean;
   settings: boolean;
 }
@@ -66,7 +66,7 @@ export interface BackupFile extends Attachment {
 }
 export interface BackupCatalog {
   missingEnvelopes?: FileChoice[];
-  revision: number;
+  revision: string;
   files: BackupFile[] | null;
   conversationBytes: Record<string, number>;
   unknownSizes?: Record<string, boolean>;
@@ -74,7 +74,7 @@ export interface BackupCatalog {
 export interface Summary {
   missingExports?: { contact: string; created: string }[];
   attachments: number;
-  revision: number;
+  revision: string;
   conversationBytes?: Record<string, number>;
   name: string;
   contacts: number;

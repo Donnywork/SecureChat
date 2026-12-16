@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+
+	"securechat/internal/profilelock"
 )
 
 func TestLifecycle(t *testing.T) {
@@ -27,6 +29,12 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer v.Close()
+	if other, err := Open(path, "password"); !errors.Is(err, profilelock.ErrInUse) {
+		if other != nil {
+			other.Close()
+		}
+		t.Fatal("expected an exclusive vault lock", err)
+	}
 	if err = v.DB.Exec("INSERT INTO entries VALUES (?)", marker); err != nil {
 		t.Fatal(err)
 	}

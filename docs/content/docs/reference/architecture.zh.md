@@ -29,6 +29,12 @@ flowchart TD
 | 密码模块 | 检查消息格式，为发出的内容签名并加密，为收到的内容解密并验签。 | [Go 密码接口](https://github.com/Donnywork/SecureChat/blob/main/internal/crypto/crypto.go) · [OpenSSL 桥接代码](https://github.com/Donnywork/SecureChat/blob/main/internal/crypto/bridge.c) |
 | 保险库与存储 | 打开加密数据库，读写加密文件；消息记录通过随机 ID 引用对应文件。 | [保险库](https://github.com/Donnywork/SecureChat/blob/main/internal/vault/vault.go) · [SQLCipher 连接](https://github.com/Donnywork/SecureChat/blob/main/internal/storage/db.go) |
 
+## 保险库访问和备份审核
+
+会话解锁期间，应用会在保险库目录中持有一把独占锁。即使其中一个配置通过符号链接访问同一目录，两个配置也共用这把锁。锁定会话时，应用会先关闭数据库，再释放保险库锁。
+
+审核备份时，应用会记录数据库的版本，其中既包含当前连接的写入，也反映其他连接提交的更改。保存时，应用会在事务内再次检查版本。如果版本有变，就需要重新审核所选内容才能保存。
+
 ## 一条消息如何出现在对方的时间线里
 
 1. **添加到对话。** 聊天会话打包正文和附件，签名后用联系人的公钥加密。应用把加密消息保存在发送方的保险库中，并在同一事务内写入消息记录、清除草稿。

@@ -29,6 +29,12 @@ flowchart TD
 | Cryptography | Checks the permitted message format, signs and encrypts outgoing data, and decrypts and verifies incoming data. | [Go crypto API](https://github.com/Donnywork/SecureChat/blob/main/internal/crypto/crypto.go) · [OpenSSL bridge](https://github.com/Donnywork/SecureChat/blob/main/internal/crypto/bridge.c) |
 | Vault and storage | Opens the encrypted database and reads and writes encrypted files. Message records refer to files by opaque IDs. | [Vault](https://github.com/Donnywork/SecureChat/blob/main/internal/vault/vault.go) · [SQLCipher connection](https://github.com/Donnywork/SecureChat/blob/main/internal/storage/db.go) |
 
+## Vault access and backup review
+
+Each unlocked session holds an exclusive lock in the vault directory. Two profiles that point to the same directory share this lock, even when one uses a symbolic link. Locking the session closes the database and releases the vault lock.
+
+Backup review records both local database writes and commits from other connections. Secure Chat checks that revision again inside the save transaction. If it changed, you must review the selection again before saving.
+
 ## From the composer to the other person’s timeline
 
 1. **Add to chat.** The chat session packages the text and attachment bytes, signs them and encrypts the package for the contact. It saves the encrypted envelope in the sender’s vault and commits the message and draft removal together.
