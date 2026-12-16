@@ -219,6 +219,7 @@ async function desktopSmoke(identity, canChangeAppearance) {
 
     button("Attach files…").click();
     await until(() => has("diagram.png") && !document.querySelector(".operation-status"), "draft image for backup");
+    if (!has("Export unavailable") || has("Ready to export")) throw Error("Missing export still looks available before backup");
     button("Profile menu").click();
     await until(() => button("Backup"), "backup menu");
     button("Backup").click();
@@ -265,7 +266,7 @@ async function desktopSmoke(identity, canChangeAppearance) {
     if (detail.innerText.includes("first.pqmsg") || !detail.innerText.includes("second.pqmsg") || !detail.innerText.includes("diagram.png")) throw Error("Review differs from selection");
     fill(document.querySelector('.backup-review input[type="password"]'), "smoke password");
     const consent = document.querySelector(".backup-review input[type=checkbox]");
-    if (!consent || consent.checked || !has("missing their encrypted export files") || !button("Save encrypted backup").disabled) throw Error("Missing export file did not require consent");
+    if (!consent || consent.checked || !has("missing or damaged encrypted export") || !button("Save encrypted backup").disabled) throw Error("Unavailable export file did not require consent");
     consent.click();
     await until(() => button("Save encrypted backup")?.matches(":enabled"), "enabled backup save");
     button("Save encrypted backup").click();

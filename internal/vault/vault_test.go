@@ -42,6 +42,15 @@ func TestLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	reader, writer := io.Pipe()
+	reader.Close()
+	if err := v.ReadBlob(id, writer); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatal("lost destination error", err)
+	}
+	writer.Close()
+	if _, err := v.BlobSize(id); err != nil {
+		t.Fatal("output failure marked an intact file damaged", err)
+	}
 	if err = v.ChangePassword("wrong", "next"); err == nil {
 		t.Fatal("accepted wrong password")
 	}

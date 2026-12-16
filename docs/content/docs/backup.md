@@ -14,7 +14,9 @@ Click your name in the sidebar and open **Backup**. All conversations and availa
 
 If a draft edit failed to save, correct it or choose **Discard edit** before including that draft. You can also clear **Drafts in selected conversations** or exclude the affected conversation.
 
-If an outgoing message is missing its encrypted export file, review the contact and timestamp. Select **Keep the messages without their export files** to preserve the text and selected attachments. After restore, those messages show **Export unavailable**. Other complete messages can still be exported.
+If an outgoing message’s encrypted export file is missing or damaged, review the contact and timestamp. Select **Keep the messages without their export files** to preserve the text and selected attachments. Those messages show **Export unavailable**. Other complete messages can still be exported.
+
+Some damage only becomes apparent when the app reads a file during a save. If the save stops, choose **Review selection** again. If you recover the original file before saving, review the selection again to include it.
 
 For an existing file, check the full path, size, and modification time in the confirmation dialog. Choose **Replace** to overwrite that file or **Cancel** to keep it and pick a different name.
 

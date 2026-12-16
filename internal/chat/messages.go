@@ -127,7 +127,7 @@ func (c *Chat) Messages(id string) ([]Message, error) {
 		if err = decode(r[0], &m); err != nil {
 			return nil, err
 		}
-		m.MissingEnvelope = m.Sender == c.Self.ID && len(r[1]) == 0
+		m.MissingEnvelope = m.Sender == c.Self.ID && !c.exportAvailable(string(r[1]))
 		messages = append(messages, m)
 	}
 	return messages, nil

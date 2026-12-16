@@ -37,7 +37,7 @@ type manifest struct {
 }
 
 func (m manifest) validate() error {
-	if m.Version != 1 || !vault.ValidID(m.ID) || !vault.ValidID(m.Recipient) || !vault.ValidID(m.Sender) || len(m.Attachments) > 64 || len(m.Text) > 1<<20 || !utf8.ValidString(m.Text) || len(m.Identity) > maxIdentity {
+	if m.Version != 1 || !vault.ValidID(m.ID) || !vault.ValidID(m.Recipient) || !vault.ValidID(m.Sender) || len(m.Attachments) > 64 || len(m.Text) > 1<<20 || !utf8.ValidString(m.Text) || len(m.Identity) > MaxIdentity {
 		return errors.New("invalid message metadata")
 	}
 	// A valid local timestamp can cross a four-digit year boundary in UTC.
